@@ -1,5 +1,3 @@
-version: "3.9"
-
 services:
 
   # ── Ollama : LLM runtime ──────────────────────────────────────────────────
@@ -9,14 +7,22 @@ services:
     volumes:
       - ollama_data:/root/.ollama
     ports:
-      - "11434:11434"
+      - "127.0.0.1:11434:11434"
     restart: unless-stopped
-    # Pull Gemma 2B on first start
-    entrypoint: >
-      sh -c "ollama serve &
-             sleep 5 &&
-             ollama pull gemma2:2b &&
-             wait"
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  ollama-pull:
+    image: ollama/ollama:latest
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    command: ["pull", "${OLLAMA_MODEL:-gemma2:2b}"]
+    depends_on:
+      ollama:
+        condition: service_healthy
 
   # ── Flask app ─────────────────────────────────────────────────────────────
   flask:
@@ -27,11 +33,13 @@ services:
     environment:
       - CHAT_BACKEND=local
       - OLLAMA_HOST=http://ollama:11434
-      - OLLAMA_MODEL=gemma2:2b
+      - OLLAMA_MODEL=${OLLAMA_MODEL:-gemma2:2b}
     env_file:
-      - .env
+      - path: .env
+        required: false
     depends_on:
-      - ollama
+      ollama-pull:
+        condition: service_completed_successfully
     restart: unless-stopped
     volumes:
       - ./data:/app/data:ro

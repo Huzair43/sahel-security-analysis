@@ -1,6 +1,7 @@
 # app/utils/style.py
 import streamlit as st
 
+
 def apply_global_style():
     """
     Inject global CSS for a consistent, professional dark theme

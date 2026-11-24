@@ -1,16 +1,18 @@
 # app/pages/05_bayesian.py
-import streamlit as st
-import pandas as pd
+import os
+import sys
+
 import numpy as np
+import pandas as pd
 import plotly.graph_objects as go
-import sys, os
+import streamlit as st
+
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from utils.data_loader import load_main_data, COUNTRY_COLORS
+from utils.data_loader import COUNTRY_COLORS, PROCESSED_PATH
 from utils.style import apply_global_style, page_header
 
-from utils.icons import icon
-
+from src.analysis import posterior_histogram
 
 st.set_page_config(page_title="Bayesian Model", page_icon="https://img.icons8.com/ios/50/ffffff/activity.png", layout="wide")
 apply_global_style()
@@ -23,9 +25,9 @@ page_header(
 # --- Load data
 @st.cache_data
 def load_bayesian_data():
-    posterior = pd.read_csv("data/processed/bayesian_posterior.csv")
-    summary   = pd.read_csv("data/processed/bayesian_summary.csv")
-    joined    = pd.read_csv("data/processed/conflict_inflation_joined.csv")
+    posterior = pd.read_csv(PROCESSED_PATH / "bayesian_posterior.csv")
+    summary   = pd.read_csv(PROCESSED_PATH / "bayesian_summary.csv")
+    joined    = pd.read_csv(PROCESSED_PATH / "conflict_inflation_joined.csv")
     return posterior, summary, joined
 
 try:
@@ -78,29 +80,24 @@ st.markdown(
 beta_samples = posterior_df["beta_samples"].values
 
 # HDI mask
-hdi_mask    = (beta_samples >= hdi_low) & (beta_samples <= hdi_high)
-hdi_samples = beta_samples[hdi_mask]
+centers, widths, density, hdi_density = posterior_histogram(beta_samples, hdi_low, hdi_high)
 
 fig1 = go.Figure()
 
 # Full posterior
-fig1.add_trace(go.Histogram(
-    x=beta_samples,
-    nbinsx=100,
+fig1.add_trace(go.Bar(
+    x=centers, y=density, width=widths,
     name="Full posterior",
     marker_color="#3498db",
     opacity=0.6,
-    histnorm="probability density",
 ))
 
 # HDI region
-fig1.add_trace(go.Histogram(
-    x=hdi_samples,
-    nbinsx=80,
+fig1.add_trace(go.Bar(
+    x=centers, y=hdi_density, width=widths,
     name="94% HDI",
     marker_color="#e74c3c",
     opacity=0.6,
-    histnorm="probability density",
 ))
 
 # Reference lines
@@ -125,7 +122,7 @@ fig1.update_layout(
     barmode="overlay",
     legend=dict(orientation="h", yanchor="bottom", y=1.02),
 )
-st.plotly_chart(fig1, use_container_width=True)
+st.plotly_chart(fig1, width="stretch")
 
 st.markdown("---")
 
@@ -185,7 +182,7 @@ fig2.update_layout(
     height=450,
     legend=dict(orientation="h", yanchor="bottom", y=1.02),
 )
-st.plotly_chart(fig2, use_container_width=True)
+st.plotly_chart(fig2, width="stretch")
 
 st.markdown("---")
 
@@ -211,7 +208,7 @@ with col1:
     β = {beta_mean:.3f} with 94% HDI [{hdi_low:.2f}, {hdi_high:.2f}]
 
     The HDI includes zero, we **cannot conclusively establish**
-    a positive or negative causal effect with the available data.
+    a positive or negative association with the available data.
     """)
 
 with col2:
@@ -252,20 +249,19 @@ with st.expander("Methodology: Bayesian Hierarchical Model"):
 
     **Hierarchical model:**
 ```
-    μ_α ~ Normal(3, 5)
-    σ_α ~ HalfNormal(3)
+    μ_α ~ Normal(4, 3)
+    σ_α ~ HalfNormal(2)
     α_c ~ Normal(μ_α, σ_α)   # country-specific intercept
-    β   ~ Normal(0, 2)        # shared effect across countries
-    σ   ~ HalfNormal(5)
+    β   ~ Normal(0, 1.5)      # shared effect across countries
+    σ   ~ HalfNormal(4)
     inflation ~ Normal(α_c + β × conflict_z, σ)
 ```
 
     **Sampling configuration:**
     - Sampler : NUTS (No-U-Turn Sampler)
     - Draws   : 4,000 × 4 chains = 16,000 posterior samples
-    - Tuning  : 2,000 steps
-    - target_accept = 0.95
-    - All R-hat = 1.0 
+    - Tuning  : 3,000 steps
+    - target_accept = 0.99
 
     **Software:** PyMC v5, ArviZ, Python 3.10
     """)

@@ -3,7 +3,7 @@ RAG layer: Retrieval-Augmented Generation for the Sahel Security chatbot.
 
 Backend-agnostic: extracts structured context from the ACLED DataFrame
 based on the user's question, then formats a prompt for any LLM backend
-(Gemma via Ollama or Gemma via Groq).
+(Gemma via Ollama or Llama via Groq).
 
 Pipeline:
   1. detect_intent()  : identify countries, years, event types, actors
@@ -12,6 +12,7 @@ Pipeline:
 """
 
 import re
+import unicodedata
 from typing import Any
 
 import pandas as pd
@@ -31,16 +32,16 @@ EVENT_TYPES = [
     "Strategic developments",
 ]
 
-YEARS = list(range(2020, 2026))
-
 SYSTEM_PROMPT = """You are a conflict data analyst specialized in the Sahel region \
 (Burkina Faso, Mali, Niger). You answer questions using ACLED conflict data \
-from 2020 to 2025.
+within the coverage dates provided in the context.
 
 Rules:
 - Be concise and factual. Use numbers from the context provided.
 - If the context does not contain enough information to answer, say so clearly.
 - Do not fabricate statistics. Only use what is in the context.
+- Zero matching records outside the dataset's coverage does not mean no conflict occurred.
+- Respect the requested filters; do not substitute other years or event types.
 - Answer in the same language as the user's question.
 - Format numbers with thousands separators (e.g. 1,842).
 """
@@ -53,39 +54,40 @@ def detect_intent(question: str) -> dict[str, Any]:
     Extract entities from the user's question.
     Returns a dict with keys: countries, years, event_types, keywords.
     """
-    q = question.lower()
+    q = "".join(
+        char for char in unicodedata.normalize("NFKD", question.casefold())
+        if not unicodedata.combining(char)
+    )
 
     # Countries
-    countries = [c for c in COUNTRIES if c.lower() in q]
+    countries = [c for c in COUNTRIES if re.search(rf"\b{re.escape(c.lower())}\b", q)]
     # Normalize common aliases
-    if "burkina" in q and "Burkina Faso" not in countries:
+    if re.search(r"\bburkina\b", q) and "Burkina Faso" not in countries:
         countries.append("Burkina Faso")
 
     # Years
-    years = [y for y in YEARS if str(y) in q]
+    years = {int(year) for year in re.findall(r"\b(?:18|19|20|21)\d{2}\b", q)}
+    # Expand explicit intervals, while keeping "compare 2020 and 2023" discrete.
+    year_pattern = r"((?:18|19|20|21)\d{2})"
+    intervals = re.findall(
+        rf"\b{year_pattern}\s*(?:-|–|—|to|through|until|a)\s*{year_pattern}\b", q
+    )
+    intervals += re.findall(
+        rf"\b(?:between|entre)\s+{year_pattern}\s+(?:and|et)\s+{year_pattern}\b", q
+    )
+    for start, end in intervals:
+        low, high = sorted((int(start), int(end)))
+        years.update(range(low, high + 1))
 
-    # Event types (partial match)
-    event_types = [
-        et for et in EVENT_TYPES
-        if any(word in q for word in et.lower().split())
-        and et.lower() not in ("protests", "riots")  # too common as words
-    ]
-    # Explicit checks for short keywords
-    if "battle" in q or "battles" in q:
-        if "Battles" not in event_types:
-            event_types.append("Battles")
-    if "protest" in q:
-        if "Protests" not in event_types:
-            event_types.append("Protests")
-    if "riot" in q:
-        if "Riots" not in event_types:
-            event_types.append("Riots")
-    if "explosion" in q or "remote" in q or "ied" in q:
-        if "Explosions/Remote violence" not in event_types:
-            event_types.append("Explosions/Remote violence")
-    if "civilian" in q or "civilians" in q:
-        if "Violence against civilians" not in event_types:
-            event_types.append("Violence against civilians")
+    event_patterns = {
+        "Battles": r"\b(?:battles?|batailles?|combats?|affrontements?)\b",
+        "Violence against civilians": r"\b(?:civilians?|civils?)\b",
+        "Explosions/Remote violence": r"\b(?:explosions?|remote\s+violence|ieds?|eei|bomb(?:s|ing|ings)?|explosifs?)\b",
+        "Protests": r"\b(?:protests?|protesters?|manifestations?|manifestants?)\b",
+        "Riots": r"\b(?:riots?|emeutes?)\b",
+        "Strategic developments": r"\b(?:strategic\s+developments?|developpements?\s+strategiques?)\b",
+    }
+    event_types = [event for event, pattern in event_patterns.items() if re.search(pattern, q)]
 
     # General keywords
     keywords = {
@@ -99,7 +101,7 @@ def detect_intent(question: str) -> dict[str, Any]:
 
     return {
         "countries":   countries,
-        "years":       years,
+        "years":       sorted(years),
         "event_types": event_types,
         "keywords":    keywords,
     }
@@ -128,22 +130,18 @@ def retrieve(intent: dict[str, Any]) -> dict[str, Any]:
 
     subset = df[mask]
 
-    if subset.empty:
-        # Fallback: no filter on event_types if it yields nothing
-        mask2 = pd.Series(True, index=df.index)
-        if intent["countries"]:
-            mask2 &= df["country"].isin(intent["countries"])
-        if intent["years"]:
-            mask2 &= df["year"].isin(intent["years"])
-        subset = df[mask2]
-
     ctx: dict[str, Any] = {
         "total_incidents": len(subset),
         "total_fatalities": int(subset["fatalities"].sum()),
         "date_range": (
-            str(subset["event_date"].min())[:10],
-            str(subset["event_date"].max())[:10],
+            str(subset["event_date"].min().date()) if not subset.empty else None,
+            str(subset["event_date"].max().date()) if not subset.empty else None,
         ),
+        "coverage": (
+            str(df["event_date"].min().date()) if not df.empty else None,
+            str(df["event_date"].max().date()) if not df.empty else None,
+        ),
+        "filters": {key: intent[key] for key in ("countries", "years", "event_types")},
     }
 
     # Breakdown by country
@@ -216,7 +214,15 @@ def _fmt(ctx: dict[str, Any]) -> str:
 
     lines.append(f"Total incidents: {ctx['total_incidents']:,}")
     lines.append(f"Total fatalities: {ctx['total_fatalities']:,}")
-    lines.append(f"Date range: {ctx['date_range'][0]} to {ctx['date_range'][1]}")
+    if ctx["date_range"][0] is None:
+        lines.append("No records match the requested filters.")
+    else:
+        lines.append(f"Date range: {ctx['date_range'][0]} to {ctx['date_range'][1]}")
+    if ctx.get("coverage"):
+        lines.append(f"Dataset coverage: {ctx['coverage'][0]} to {ctx['coverage'][1]}")
+    for key, values in ctx.get("filters", {}).items():
+        if values:
+            lines.append(f"Requested {key}: {', '.join(map(str, values))}")
 
     if ctx.get("by_country"):
         lines.append("\nBreakdown by country:")
@@ -243,7 +249,7 @@ def _fmt(ctx: dict[str, Any]) -> str:
             )
 
     if ctx.get("top_actors"):
-        lines.append("\nTop 5 most active armed groups:")
+        lines.append("\nTop 5 most active primary actors:")
         for row in ctx["top_actors"]:
             lines.append(f"  {row['actor1']}: {row['incidents']:,} incidents")
 

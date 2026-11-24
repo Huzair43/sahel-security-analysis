@@ -1,11 +1,12 @@
 # app/pages/05_about.py
+import os
+import sys
+
 import streamlit as st
-import sys, os
+
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from utils.style import apply_global_style, page_header
-
-from utils.icons import icon
 
 st.set_page_config(page_title="About", page_icon="https://img.icons8.com/ios/50/ffffff/book.png", layout="wide")
 apply_global_style()
@@ -173,9 +174,8 @@ with tab3:
     **Why Bayesian Statistics?**
 
     With only 12 country-year observations after applying the lag,
-    frequentist inference has very low statistical power. A p-value
-    of 0.05 requires roughly 30 observations for reliable inference
-    in simple regression: we have less than half that.
+    inference has limited statistical power. Precision depends on the
+    effect size, noise and model assumptions as well as sample size.
 
     The Bayesian approach addresses this by quantifying uncertainty
     explicitly through posterior distributions rather than producing
@@ -201,9 +201,9 @@ with tab3:
     **Sampling**
 
     Both models were fit using MCMC with the NUTS sampler via PyMC v5.
-    We ran 4 chains with 4,000 draws and 2,000 tuning steps each,
-    for a total of 16,000 posterior samples. All R-hat values
-    converged to 1.0, confirming reliable inference.
+    The hierarchical model uses 4 chains with 4,000 draws and 3,000
+    tuning steps each, for a total of 16,000 posterior samples.
+    R-hat assesses chain convergence; it does not validate the model's assumptions.
 
     **Results**
 

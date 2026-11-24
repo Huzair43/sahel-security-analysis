@@ -1,245 +1,221 @@
-{% extends "base.html" %}
-{% block title %}Conflict Map : Sahel Security Analysis{% endblock %}
-
+{% extends 'base.html' %}
+{% from 'components/icons.html' import icon %}
+{% block title %}Conflict map · Sahel Security Analysis{% endblock %}
 {% block content %}
-
-<div class="page-header">
-    <div class="eyebrow">Dashboard</div>
-    <h1>Conflict Map</h1>
-    <p class="subtitle">
-        Every recorded incident, filtered in the browser.
-        Marker size encodes fatalities, colour encodes event type.
-    </p>
-</div>
-
-<!-- ── Filter bar ─────────────────────────────────────────────────────── -->
-<div class="card" style="margin-bottom:var(--sp-3);">
+<div class="page-header page-header-with-actions"><div><h1>Conflict map</h1><p class="subtitle">Filter recorded incidents by country, period and event type.</p></div><div class="header-actions"><button class="btn btn-secondary" id="map-share">{{ icon('link', 18) }} Copy view link</button><button class="btn btn-secondary" id="map-export" disabled>{{ icon('download', 17) }} Export selection</button></div></div>
+<div class="card map-filters">
     <div class="filter-bar">
-
-        <div class="filter-group">
-            <div class="filter-label">Countries</div>
-            <div style="display:flex;gap:var(--sp-2);flex-wrap:wrap;">
-                {% for country, color in country_colors.items() %}
-                <label class="chip-label" style="--chip-color:{{ color }};">
-                    <input type="checkbox" class="country-cb" value="{{ country }}" checked>
-                    <span>{{ country }}</span>
-                </label>
-                {% endfor %}
-            </div>
-        </div>
-
-        <div class="filter-group">
-            <div class="filter-label">
-                Years <span id="year-display" style="color:var(--ink-1);">{{ year_min }} : {{ year_max }}</span>
-            </div>
-            <div style="display:flex;align-items:center;gap:var(--sp-2);">
-                <input type="range" id="year-start" min="{{ year_min }}" max="{{ year_max }}"
-                       value="{{ year_min }}" class="range-input" aria-label="First year">
-                <input type="range" id="year-end" min="{{ year_min }}" max="{{ year_max }}"
-                       value="{{ year_max }}" class="range-input" aria-label="Last year">
-            </div>
-        </div>
-
-        <div class="filter-group">
-            <div class="filter-label">Layer</div>
-            <div style="display:flex;gap:var(--sp-2);">
-                <label class="radio-label">
-                    <input type="radio" name="map-type" value="incidents" checked>
-                    Incidents
-                </label>
-                <label class="radio-label">
-                    <input type="radio" name="map-type" value="heatmap">
-                    Density
-                </label>
-            </div>
-        </div>
-
-        <div class="filter-group">
-            <button id="apply-btn" class="btn-primary" disabled>Apply</button>
-        </div>
-
+        <div class="filter-group"><div class="filter-label">Study countries</div><div style="display:flex;gap:8px;flex-wrap:wrap;">{% for country, color in country_colors.items() %}<label class="chip-label" style="--chip-color:{{ color }};"><input type="checkbox" class="country-cb" value="{{ country }}" {% if not selected_country or selected_country == country %}checked{% endif %}><span>{{ country }}</span></label>{% endfor %}</div></div>
+        <div class="filter-group"><div class="filter-label">Period <span class="sr-only" id="year-display">{{ initial_year_min }} – {{ initial_year_max }}</span></div><div style="display:flex;align-items:center;gap:8px;">
+            <label class="select-field"><select id="year-start" aria-label="First year">{% for year in study_years %}<option value="{{ year }}" {% if year == initial_year_min %}selected{% endif %}>{{ year }}</option>{% endfor %}</select>{{ icon('chevron', 15) }}</label><span style="color:var(--ink-4);">–</span><label class="select-field"><select id="year-end" aria-label="Last year">{% for year in study_years %}<option value="{{ year }}" {% if year == initial_year_max %}selected{% endif %}>{{ year }}</option>{% endfor %}</select>{{ icon('chevron', 15) }}</label>
+        </div></div>
+        <div class="filter-group"><div class="filter-label">Map layer</div><div style="display:flex;gap:6px;"><label class="radio-label"><input type="radio" name="map-type" value="incidents" checked>Incidents</label><label class="radio-label"><input type="radio" name="map-type" value="heatmap">Density</label></div></div>
+        <div class="filter-group filter-actions"><button id="map-reset" class="icon-button" aria-label="Reset all map filters" title="Reset filters">{{ icon('reset', 18) }}</button><button id="apply-btn" class="btn btn-primary" disabled>Apply filters</button></div>
     </div>
-
-    <p class="chart-note" style="font-family:var(--font-mono);font-size:var(--fs-micro);">
-        Dataset {{ total_incidents }} incidents
-        &nbsp;·&nbsp;
-        <span id="map-status" style="color:var(--ink-3);">loading…</span>
-    </p>
+    <div class="map-status-row"><span id="map-status" role="status" aria-live="polite">Loading the study data…</span><span><strong id="map-fatalities">—</strong> reported fatalities in this view</span></div>
 </div>
-
-<!-- ── Map ────────────────────────────────────────────────────────────── -->
-<div class="card card--flush" style="overflow:hidden;">
-    <div id="map-div" style="height:600px;"></div>
+<div class="card card--flush map-card chart-container">
+    <div class="map-toolbar"><span>{{ icon('map', 17) }} <strong>Incident explorer</strong></span><div><button class="icon-button" id="map-fit" aria-label="Fit map to the selected incidents" title="Fit to selection">{{ icon('fit-map', 20) }}</button><button class="icon-button" id="map-expand" aria-label="Enlarge the map" title="Enlarge map">{{ icon('expand', 17) }}</button></div></div>
+    <div class="map-viewport" data-chart-viewport>
+        <div id="map-div" style="height:600px;" aria-label="Interactive map of recorded conflict incidents" aria-describedby="map-navigation-help"></div>
+        <div class="map-zoom-controls" id="map-zoom-controls" role="group" aria-label="Map zoom">
+            <button type="button" class="icon-button" id="map-zoom-in" aria-label="Zoom in" title="Zoom in" disabled>{{ icon('plus', 20) }}</button>
+            <button type="button" class="icon-button" id="map-zoom-out" aria-label="Zoom out" title="Zoom out" disabled>{{ icon('minus', 20) }}</button>
+        </div>
+    </div>
+    <div class="map-skeleton" id="map-skeleton"><span class="loading-ring"></span><span id="map-loading-label">Preparing your view of the Sahel…</span><button class="btn btn-secondary" id="map-retry" hidden>Try again</button></div>
 </div>
-
-<!-- Légende rendue en HTML : même typographie que le reste du site -->
-<div class="legend-row" id="map-legend" style="border-top:none;">
-    {% for event, color in event_colors.items() %}
-    <span class="legend-item">
-        <span class="legend-swatch" style="--swatch:{{ color }};"></span>{{ event }}
-    </span>
-    {% endfor %}
-</div>
-
+<p class="map-navigation-help" id="map-navigation-help">Use the +/− buttons, mouse wheel or a two-finger pinch to zoom. Drag to move the map.</p>
+<div class="map-legend-header"><span class="filter-label">Filter event types</span><span class="chart-meta">Select a category to show or hide it</span></div>
+<div class="legend-row" id="map-legend">{% for event, color in event_colors.items() %}<button class="legend-item event-toggle" data-event="{{ event }}" aria-pressed="true"><span class="legend-swatch" style="--swatch:{{ color }};"></span>{{ event }}</button>{% endfor %}</div>
+<p class="chart-note map-note">Marker size reflects reported fatalities. The density layer weights incidents by reported fatalities, with a minimum weight of one. Location precision varies between events.</p>
 {% endblock %}
-
 {% block scripts %}
-<script id="map-config" type="application/json">
-{{ {"eventColors": event_colors, "eventOrder": event_order, "theme": map_theme} | tojson }}
-</script>
-<script>
+<script id="map-config" type="application/json">{{ {"eventColors": event_colors, "eventOrder": event_order, "theme": map_theme, "yearMin": year_min, "yearMax": year_max} | tojson }}</script>
+<script type="application/sahel-script">
 (function () {
-    const CFG          = JSON.parse(document.getElementById('map-config').textContent);
-    const EVENT_COLORS = CFG.eventColors;
-    const EVENT_ORDER  = CFG.eventOrder;   // du plus létal au résiduel
-    const T            = CFG.theme;
-
+    const CFG = JSON.parse(document.getElementById('map-config').textContent);
+    const EVENT_COLORS = CFG.eventColors, EVENT_ORDER = CFG.eventOrder, T = CFG.theme;
+    const statusEl = document.getElementById('map-status');
+    const applyBtn = document.getElementById('apply-btn');
+    const yearStart = document.getElementById('year-start'), yearEnd = document.getElementById('year-end');
+    const countryInputs = [...document.querySelectorAll('.country-cb')];
+    const eventButtons = [...document.querySelectorAll('.event-toggle')];
+    const activeEvents = new Set(EVENT_ORDER);
+    const skeleton = document.getElementById('map-skeleton');
+    const mapEl = document.getElementById('map-div');
+    const zoomIn = document.getElementById('map-zoom-in'), zoomOut = document.getElementById('map-zoom-out');
+    const MIN_ZOOM = 0, MAX_ZOOM = 20;
     const LAYOUT_BASE = {
-        mapbox: { style: "carto-darkmatter", center: { lat: 15.0, lon: -2.0 }, zoom: 5 },
-        margin: { r: 0, t: 0, l: 0, b: 0 },
-        paper_bgcolor: "rgba(0,0,0,0)",
-        plot_bgcolor:  "rgba(0,0,0,0)",
-        showlegend: false,          // la légende est en HTML, sous la carte
-        hoverlabel: {
-            bgcolor: T.surface3,
-            bordercolor: "rgba(255,255,255,0.18)",
-            font: { family: "IBM Plex Mono, monospace", size: 11, color: T.ink1 },
-            align: "left",
-        },
-        height: 600,
+        map: { style: 'open-street-map', center: { lat: 17, lon: 1.5 }, zoom: 4 },
+        margin: { r: 0, t: 0, l: 0, b: 0 }, paper_bgcolor: 'rgba(0,0,0,0)',
+        showlegend: false, dragmode: 'pan', height: document.getElementById('map-div').clientHeight || 600,
+        hoverlabel: { bgcolor: T.surface3, font: { family: 'IBM Plex Sans, sans-serif', size: 13, color: T.ink1 } },
+        uirevision: 'map-view',
     };
-
-    const PLOT_CONFIG = {
-        responsive: true,
-        displaylogo: false,
-        modeBarButtonsToRemove: ['lasso2d', 'select2d', 'toggleHover'],
-    };
-
-    const statusEl  = document.getElementById('map-status');
-    const legendEl  = document.getElementById('map-legend');
-    const applyBtn  = document.getElementById('apply-btn');
-    const yearStart = document.getElementById('year-start');
-    const yearEnd   = document.getElementById('year-end');
-    const yearDisp  = document.getElementById('year-display');
-
-    let ALL_DATA = [];   // chargées une seule fois, filtrées côté client
-
-    /* Locale explicite : le compteur doit s'écrire comme le total rendu par
-       Flask, juste à côté sur la même ligne. */
-    const fmt = n => n.toLocaleString('en-US');
-
-    function setStatus(text, tone) {
-        statusEl.textContent = text;
-        statusEl.style.color = tone === 'error' ? 'var(--signal)' : 'var(--ink-3)';
+    const PLOT_CONFIG = { responsive: true, displaylogo: false, displayModeBar: false, scrollZoom: true };
+    let ALL_DATA = [], filtered = [], ready = false, disposed = false, rendering = false, queued = false, debounce;
+    let viewReady = false, zoomBound = false, requestedZoom = null;
+    const fmt = value => value.toLocaleString('en-US');
+    const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[char]));
+    function setStatus(text, tone) { statusEl.textContent = text; statusEl.style.color = tone === 'error' ? 'var(--signal)' : 'var(--ink-3)'; }
+    function currentZoom() {
+        return Number(mapEl.layout?.map?.zoom ?? LAYOUT_BASE.map.zoom);
     }
-
-    /* ── Sliders ──────────────────────────────────────────────────────── */
-    function syncYears() {
-        let s = parseInt(yearStart.value), e = parseInt(yearEnd.value);
-        if (s > e) { yearStart.value = e; s = e; }
-        yearDisp.textContent = s + ' : ' + e;
+    function syncZoomControls() {
+        if (disposed) return;
+        const zoom = requestedZoom ?? currentZoom();
+        zoomIn.disabled = !viewReady || rendering || zoom >= MAX_ZOOM;
+        zoomOut.disabled = !viewReady || rendering || zoom <= MIN_ZOOM;
     }
-    yearStart.addEventListener('input', syncYears);
-    yearEnd.addEventListener('input',   syncYears);
-
-    /* ── Filtrage client-side ─────────────────────────────────────────── */
-    function applyFilters() {
-        const countries = [...document.querySelectorAll('.country-cb:checked')]
-                            .map(cb => cb.value);
-        const ys      = parseInt(yearStart.value);
-        const ye      = parseInt(yearEnd.value);
-        const mapType = document.querySelector('input[name="map-type"]:checked').value;
-
-        if (countries.length === 0) {
-            setStatus('select at least one country', 'error');
-            return;
+    async function zoomBy(amount) {
+        if (!viewReady || rendering || disposed) return;
+        const zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, (requestedZoom ?? currentZoom()) + amount));
+        requestedZoom = zoom; syncZoomControls();
+        try { await Plotly.relayout(mapEl, { 'map.zoom': zoom }); }
+        catch (_) { if (!disposed) window.SahelUI?.toast('The map could not be zoomed. Please try again.', 'error'); }
+        finally { if (requestedZoom === zoom) requestedZoom = null; syncZoomControls(); }
+    }
+    function syncYears(changed) {
+        let start = Number(yearStart.value), end = Number(yearEnd.value);
+        if (start > end) {
+            if (changed === yearEnd) { yearStart.value = String(end); start = end; }
+            else { yearEnd.value = String(start); end = start; }
         }
-
-        const filtered = ALL_DATA.filter(d =>
-            countries.includes(d.co) && d.yr >= ys && d.yr <= ye
-        );
-
-        setStatus(fmt(filtered.length) + ' incidents displayed');
-        legendEl.style.display = mapType === 'heatmap' ? 'none' : 'flex';
-
-        mapType === 'heatmap' ? renderHeatmap(filtered) : renderScatter(filtered);
+        document.getElementById('year-display').textContent = start + ' – ' + end;
     }
-
-    /* ── Scatter ──────────────────────────────────────────────────────── */
+    function queueFilters(event) { syncYears(event?.currentTarget); clearTimeout(debounce); if (ready) debounce = setTimeout(applyFilters, 180); }
+    async function applyFilters() {
+        if (disposed) return;
+        if (rendering) { queued = true; return; }
+        rendering = true; applyBtn.disabled = true; syncZoomControls();
+        const countries = [...document.querySelectorAll('.country-cb:checked')].map(input => input.value);
+        const start = Number(yearStart.value), end = Number(yearEnd.value);
+        const layer = document.querySelector('input[name="map-type"]:checked').value;
+        filtered = ALL_DATA.filter(event => countries.includes(event.co) && event.yr >= start && event.yr <= end && (!EVENT_ORDER.includes(event.et) || activeEvents.has(event.et)));
+        setStatus('Updating your view…');
+        try {
+            await (layer === 'heatmap' ? renderHeatmap(filtered) : renderScatter(filtered));
+            if (disposed) return;
+            if (!zoomBound && typeof mapEl.on === 'function') {
+                mapEl.on('plotly_relayout', syncZoomControls); zoomBound = true;
+            }
+            setStatus(countries.length ? fmt(filtered.length) + (filtered.length === 1 ? ' incident displayed' : ' incidents displayed') : 'Choose at least one country to explore incidents', countries.length ? '' : 'error');
+            document.getElementById('map-fatalities').textContent = fmt(filtered.reduce((total, event) => total + event.fa, 0));
+            document.getElementById('map-export').disabled = !filtered.length;
+            skeleton.hidden = true;
+            return true;
+        } catch (_) {
+            if (!disposed) {
+                setStatus('The map could not be rendered. Please try again.', 'error');
+                document.getElementById('map-loading-label').textContent = 'The interactive map could not be displayed.';
+                document.getElementById('map-retry').hidden = false;
+            }
+            return false;
+        }
+        finally {
+            rendering = false;
+            if (!disposed) applyBtn.disabled = false;
+            syncZoomControls();
+            if (queued && !disposed) { queued = false; applyFilters(); }
+        }
+    }
     function renderScatter(data) {
-        const byType = {};
-        data.forEach(d => {
-            if (!byType[d.et]) byType[d.et] = { lat: [], lon: [], text: [], size: [] };
-            const g = byType[d.et];
-            g.lat.push(d.la);
-            g.lon.push(d.lo);
-            g.size.push(Math.min(22, Math.max(4, d.fa * 0.4 + 4)));
-            g.text.push(
-                '<b>' + d.et + '</b><br>' +
-                d.dt + '<br>' +
-                d.lc + ', ' + d.r + ', ' + d.co + '<br>' +
-                d.ac + '<br>' +
-                'fatalities ' + d.fa
-            );
+        const byType = Object.create(null);
+        data.forEach(event => {
+            if (!byType[event.et]) byType[event.et] = { lat: [], lon: [], text: [], size: [] };
+            const group = byType[event.et]; group.lat.push(event.la); group.lon.push(event.lo);
+            group.size.push(Math.min(22, Math.max(5, event.fa * .4 + 5)));
+            group.text.push('<b>' + escapeHtml(event.et) + '</b><br>' + escapeHtml(event.dt) + '<br>' + escapeHtml(event.lc) + ', ' + escapeHtml(event.r) + '<br>' + escapeHtml(event.co) + '<br>' + escapeHtml(event.ac) + '<br>Reported fatalities: ' + event.fa);
         });
-
-        /* Les catégories létales sont tracées en dernier, donc au-dessus */
-        const order = EVENT_ORDER.slice().reverse();
-        const traces = order
-            .filter(et => byType[et])
-            .map(et => ({
-                type: 'scattermapbox',
-                name: et,
-                lat: byType[et].lat, lon: byType[et].lon,
-                mode: 'markers',
-                marker: {
-                    color:   EVENT_COLORS[et],
-                    size:    byType[et].size,
-                    opacity: 0.72,
-                },
-                text:      byType[et].text,
-                hoverinfo: 'text',
-            }));
-
-        Plotly.react('map-div', traces, LAYOUT_BASE, PLOT_CONFIG);
+        const order = [...Object.keys(byType).filter(type => !EVENT_ORDER.includes(type)), ...EVENT_ORDER.slice().reverse()];
+        const traces = order.filter(type => byType[type]).map(type => ({
+            type: 'scattermap', name: type, lat: byType[type].lat, lon: byType[type].lon, mode: 'markers',
+            marker: { color: EVENT_COLORS[type] || T.ink3, size: byType[type].size, opacity: .78 },
+            text: byType[type].text, hoverinfo: 'text',
+        }));
+        return Plotly.react('map-div', traces, LAYOUT_BASE, PLOT_CONFIG);
     }
-
-    /* ── Densité ──────────────────────────────────────────────────────── */
     function renderHeatmap(data) {
-        const trace = {
-            type: 'densitymapbox',
-            lat:    data.map(d => d.la),
-            lon:    data.map(d => d.lo),
-            z:      data.map(d => Math.max(1, d.fa)),
-            radius: 14,
-            colorscale: T.sequential,
-            showscale: true,
-            hoverinfo: 'skip',
-            colorbar: {
-                title: { text: 'intensity',
-                         font: { family: 'IBM Plex Mono, monospace', size: 10, color: T.ink4 } },
-                tickfont: { family: 'IBM Plex Mono, monospace', size: 10, color: T.ink3 },
-                outlinewidth: 0,
-                thickness: 8,
-                len: 0.6,
-            },
-        };
-        Plotly.react('map-div', [trace], LAYOUT_BASE, PLOT_CONFIG);
+        return Plotly.react('map-div', [{ type: 'densitymap', lat: data.map(event => event.la), lon: data.map(event => event.lo), z: data.map(event => Math.max(1, event.fa)), radius: 20, colorscale: T.sequential, hoverinfo: 'skip', showscale: true, colorbar: { title: { text: 'Intensity' }, thickness: 9, len: .5, outlinewidth: 0 } }], LAYOUT_BASE, PLOT_CONFIG);
     }
-
-    /* ── Chargement initial ───────────────────────────────────────────── */
-    fetch('/api/data/map-points')
-        .then(r => r.json())
-        .then(data => {
-            ALL_DATA = data;
-            applyBtn.disabled = false;
-            setStatus(fmt(data.length) + ' incidents displayed');
-            renderScatter(data);
-        })
-        .catch(() => setStatus('failed to load data', 'error'));
-
+    function fitView() {
+        if (!filtered.length || disposed) return;
+        let west = Infinity, east = -Infinity, south = Infinity, north = -Infinity;
+        filtered.forEach(event => { west = Math.min(west, event.lo); east = Math.max(east, event.lo); south = Math.min(south, event.la); north = Math.max(north, event.la); });
+        const graph = document.getElementById('map-div');
+        const mercator = latitude => Math.log(Math.tan(Math.PI / 4 + Math.max(-85, Math.min(85, latitude)) * Math.PI / 360));
+        const xSpan = Math.max((east - west) / 360, .002), ySpan = Math.max((mercator(north) - mercator(south)) / (2 * Math.PI), .002);
+        const zoom = Math.max(2, Math.min(8, Math.log2(Math.max(240, graph.clientWidth - 80) / (512 * xSpan)), Math.log2(Math.max(240, graph.clientHeight - 90) / (512 * ySpan))));
+        return Plotly.relayout(graph, { 'map.center': { lat: (north + south) / 2, lon: (west + east) / 2 }, 'map.zoom': zoom });
+    }
+    function restoreLink() {
+        const params = new URLSearchParams(window.location.search);
+        if (params.has('countries')) { const selected = params.get('countries').split(','); countryInputs.forEach(input => { input.checked = selected.includes(input.value); }); }
+        for (const [name, input] of [['from', yearStart], ['to', yearEnd]]) if (params.has(name)) {
+            const value = Number(params.get(name));
+            if (Number.isInteger(value) && value >= CFG.yearMin && value <= CFG.yearMax) input.value = String(value);
+        }
+        if (['incidents','heatmap'].includes(params.get('layer'))) document.querySelector(`input[name="map-type"][value="${params.get('layer')}"]`).checked = true;
+        if (params.has('events')) {
+            activeEvents.clear(); params.get('events').split('|').forEach(event => { if (EVENT_ORDER.includes(event)) activeEvents.add(event); });
+            eventButtons.forEach(button => button.setAttribute('aria-pressed', String(activeEvents.has(button.dataset.event))));
+        }
+        syncYears();
+    }
+    async function loadData() {
+        skeleton.hidden = false; document.getElementById('map-retry').hidden = true;
+        viewReady = false; syncZoomControls();
+        if (ready) { Plotly.purge('map-div'); zoomBound = false; }
+        try {
+            const data = window.SahelUI ? await window.SahelUI.loadMapData() : await fetch('/api/data/map-points').then(response => { if (!response.ok) throw new Error('Unavailable'); return response.json(); });
+            if (!Array.isArray(data)) throw new Error('Invalid data');
+            if (disposed) return;
+            ALL_DATA = data; ready = true;
+            if (await applyFilters() && !disposed) {
+                await fitView(); viewReady = true; syncZoomControls();
+            }
+        } catch (_) {
+            if (disposed) return;
+            setStatus('Failed to load the incident data', 'error');
+            document.getElementById('map-loading-label').textContent = 'The map data could not be loaded.';
+            document.getElementById('map-retry').hidden = false;
+        }
+    }
+    restoreLink();
+    countryInputs.forEach(input => input.addEventListener('change', queueFilters));
+    yearStart.addEventListener('change', queueFilters); yearEnd.addEventListener('change', queueFilters);
+    document.querySelectorAll('input[name="map-type"]').forEach(input => input.addEventListener('change', queueFilters));
+    eventButtons.forEach(button => button.addEventListener('click', () => {
+        const event = button.dataset.event;
+        if (activeEvents.has(event)) activeEvents.delete(event); else activeEvents.add(event);
+        button.setAttribute('aria-pressed', String(activeEvents.has(event))); queueFilters();
+    }));
     applyBtn.addEventListener('click', applyFilters);
-
+    zoomIn.addEventListener('click', () => zoomBy(1));
+    zoomOut.addEventListener('click', () => zoomBy(-1));
+    document.getElementById('map-zoom-controls').addEventListener('dblclick', event => event.stopPropagation());
+    document.getElementById('map-fit').addEventListener('click', fitView);
+    document.getElementById('map-expand').addEventListener('click', () => { if (ready) window.SahelUI?.expandChart(document.getElementById('map-div'), 'Conflict map'); });
+    document.getElementById('map-retry').addEventListener('click', loadData);
+    document.getElementById('map-reset').addEventListener('click', async () => {
+        countryInputs.forEach(input => { input.checked = true; }); yearStart.value = String(CFG.yearMin); yearEnd.value = String(CFG.yearMax);
+        document.querySelector('input[name="map-type"][value="incidents"]').checked = true;
+        EVENT_ORDER.forEach(event => activeEvents.add(event)); eventButtons.forEach(button => button.setAttribute('aria-pressed', 'true'));
+        syncYears(); if (ready) { await applyFilters(); await fitView(); }
+    });
+    document.getElementById('map-share').addEventListener('click', async () => {
+        const url = new URL(window.location.href); url.search = '';
+        url.searchParams.set('countries', countryInputs.filter(input => input.checked).map(input => input.value).join(','));
+        url.searchParams.set('from', yearStart.value); url.searchParams.set('to', yearEnd.value);
+        url.searchParams.set('layer', document.querySelector('input[name="map-type"]:checked').value);
+        url.searchParams.set('events', [...activeEvents].join('|'));
+        try { await navigator.clipboard.writeText(url.href); window.SahelUI?.toast('View link copied'); }
+        catch (_) { window.SahelUI?.toast('Your browser could not copy the link.', 'error'); }
+    });
+    document.getElementById('map-export').addEventListener('click', () => window.SahelUI?.exportCSV(['Date','Country','Region','Location','Event type','Actor','Fatalities','Latitude','Longitude'], filtered.map(event => [event.dt,event.co,event.r,event.lc,event.et,event.ac,event.fa,event.la,event.lo]), 'sahel-map-selection.csv'));
+    document.addEventListener('sahel:before-navigate', () => { disposed = true; clearTimeout(debounce); }, { once: true });
+    loadData();
 })();
 </script>
 {% endblock %}

@@ -13,18 +13,15 @@ Backend selection via CHAT_BACKEND environment variable:
   "local" : Gemma via Ollama (local Docker setup)
 """
 
-import os
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, current_app, jsonify, request
+from werkzeug.exceptions import RequestEntityTooLarge
 
 from flask_app.chat.rag import get_rag_prompt
 
 chat_bp = Blueprint("chat", __name__)
 
-CHAT_BACKEND = os.getenv("CHAT_BACKEND", "groq")
-
-
 def _get_backend():
-    if CHAT_BACKEND == "local":
+    if current_app.config["CHAT_BACKEND"] == "local":
         from flask_app.chat import backend_local as backend
     else:
         from flask_app.chat import backend_groq as backend
@@ -38,14 +35,9 @@ def status():
     backend = _get_backend()
     available = backend.is_available()
 
-    if CHAT_BACKEND == "local":
-        model = os.getenv("OLLAMA_MODEL", "gemma2:2b")
-    else:
-        model = os.getenv("GROQ_MODEL", "gemma2-9b-it")
-
     return jsonify({
-        "backend":   CHAT_BACKEND if available else "unavailable",
-        "model":     model,
+        "backend":   current_app.config["CHAT_BACKEND"] if available else "unavailable",
+        "model":     backend.model_name(),
         "available": available,
     })
 
@@ -54,8 +46,14 @@ def status():
 
 @chat_bp.route("/chat/message", methods=["POST"])
 def message():
-    data = request.get_json(silent=True) or {}
-    question = (data.get("question") or "").strip()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "Expected a JSON object with a question."}), 400
+
+    question = data.get("question")
+    if not isinstance(question, str):
+        return jsonify({"error": "Question must be a string."}), 400
+    question = question.strip()
 
     if not question:
         return jsonify({"error": "No question provided."}), 400
@@ -69,15 +67,21 @@ def message():
         answer  = backend.generate(messages)
     except RuntimeError as e:
         return jsonify({"error": str(e)}), 503
-    except Exception as e:
-        return jsonify({"error": f"Unexpected error: {e}"}), 500
+    except Exception:
+        current_app.logger.exception("Chat request failed")
+        return jsonify({"error": "Unable to process the question. Please try again."}), 500
 
     return jsonify({
         "answer":  answer,
-        "backend": CHAT_BACKEND,
+        "backend": current_app.config["CHAT_BACKEND"],
         "context": {
             "total_incidents":  context.get("total_incidents"),
             "total_fatalities": context.get("total_fatalities"),
             "date_range":       context.get("date_range"),
         },
     })
+
+
+@chat_bp.errorhandler(RequestEntityTooLarge)
+def request_too_large(error):
+    return jsonify({"error": "Request too large (max 16 KiB)."}), 413

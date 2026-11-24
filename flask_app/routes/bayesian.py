@@ -15,6 +15,7 @@ from flask_app.theme import (
     finalize,
 )
 from flask_app.utils.data_loader import COUNTRY_COLORS
+from src.analysis import posterior_histogram
 
 bayesian_bp = Blueprint("bayesian", __name__)
 
@@ -48,19 +49,17 @@ def bayesian():
 
     # ── Chart 1 : distribution a posteriori ──────────────────────────────────
     beta_samples = posterior_df["beta_samples"].values
-    hdi_mask     = (beta_samples >= hdi_low) & (beta_samples <= hdi_high)
+    centers, widths, density, hdi_density = posterior_histogram(beta_samples, hdi_low, hdi_high)
 
     fig1 = go.Figure()
-    fig1.add_trace(go.Histogram(
-        x=beta_samples, nbinsx=100, name="Full posterior",
-        marker_color="rgba(255,255,255,0.10)",
-        histnorm="probability density",
+    fig1.add_trace(go.Bar(
+        x=centers, y=density, width=widths, name="Full posterior",
+        marker_color="rgba(90,119,148,0.22)",
         hovertemplate="β %{x:.2f}<extra></extra>",
     ))
-    fig1.add_trace(go.Histogram(
-        x=beta_samples[hdi_mask], nbinsx=80, name="94% HDI",
+    fig1.add_trace(go.Bar(
+        x=centers, y=hdi_density, width=widths, name="94% HDI",
         marker_color=SIGNAL, opacity=0.75,
-        histnorm="probability density",
         hovertemplate="β %{x:.2f}<extra>94% HDI</extra>",
     ))
     fig1.add_vline(x=0, line_dash="solid", line_color=RULE_STRONG, line_width=1)
@@ -80,7 +79,7 @@ def bayesian():
 
     fig1.update_layout(barmode="overlay")
     finalize(fig1, height=380, margin=dict(l=8, r=8, t=48, b=8))
-    fig1.update_xaxes(title_text="β, inflation points per 1 SD of conflict")
+    fig1.update_xaxes(title_text="β, inflation points<br>per 1 SD of conflict")
     fig1.update_yaxes(title_text="Density", showticklabels=False)
     chart_posterior = fig1.to_html(**PLOTLY_OPTS)
 
@@ -103,8 +102,7 @@ def bayesian():
             continue
         fig2.add_trace(go.Scatter(
             x=sub["incidents_lag1"], y=sub["inflation_pct"],
-            mode="markers+text", name=country,
-            text=sub["year"].astype(str), textposition="top center",
+            mode="markers", name=country,
             customdata=sub[["fatalities", "year"]].values,
             marker=dict(color=color,
                         size=(sub["fatalities"].clip(upper=500) / 30 + 7),
@@ -114,11 +112,10 @@ def bayesian():
                           "Incidents %{x:,}<br>Inflation %{y:.1f}%<br>"
                           "Fatalities %{customdata[0]:,}<extra></extra>",
         ))
-    # pad="y" : les étiquettes d'année placées au-dessus des points
-    # seraient tronquées par le haut du cadre.
+    # Keep room above the largest markers; country and year remain on hover.
     finalize(fig2, height=420, pad="y", pad_pct=0.16,
              margin=dict(l=8, r=8, t=32, b=8))
-    fig2.update_xaxes(title_text="Conflict incidents, previous year")
+    fig2.update_xaxes(title_text="Conflict incidents,<br>previous year")
     fig2.update_yaxes(title_text="Inflation rate, %")
     chart_scatter = fig2.to_html(**PLOTLY_OPTS)
 
@@ -138,4 +135,5 @@ def bayesian():
         chart_scatter=chart_scatter,
         model=model_text,
         n_obs=len(df_plot),
+        n_draws=f"{len(beta_samples):,}",
     )

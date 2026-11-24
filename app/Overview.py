@@ -1,23 +1,23 @@
 # app/Overview.py
-import streamlit as st
-import plotly.express as px
-import plotly.graph_objects as go
-import sys, os
-sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+import os
+import sys
 
-from utils.data_loader import (
-    load_main_data, load_monthly_by_country,
-    EVENT_COLORS, COUNTRY_COLORS
-)
-from utils.style import apply_global_style, page_header, stat_card
+import pandas as pd
+import plotly.express as px
+import streamlit as st
+
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from utils.data_loader import COUNTRY_COLORS, EVENT_COLORS, load_main_data
 from utils.icons import icon
+from utils.style import apply_global_style, page_header, stat_card
 
 st.set_page_config(page_title="Overview", page_icon="https://img.icons8.com/ios/50/ffffff/shield.png", layout="wide")
 
 apply_global_style()
 
 df      = load_main_data()
-monthly = load_monthly_by_country()
 
 # ── Sidebar ───────────────────────────────────────────────
 with st.sidebar:
@@ -48,13 +48,16 @@ with st.sidebar:
         label_visibility="collapsed",
     )
     with st.expander("Year range", expanded=True):
-        selected_years = st.slider(
-            "Year range",
-            min_value=2020, max_value=2025,
-            value=st.session_state.get("years", (2020, 2025)),
-            label_visibility="visible",
-            key="sidebar_years",
-        )
+        year_min, year_max = int(df["year"].min()), int(df["year"].max())
+        if year_min < year_max:
+            selected_years = st.slider(
+                "Year range", min_value=year_min, max_value=year_max,
+                value=st.session_state.get("years", (year_min, year_max)),
+                label_visibility="visible", key="sidebar_years",
+            )
+        else:
+            selected_years = (year_min, year_max)
+            st.caption(str(year_min))
     selected_event_types = st.multiselect(
         "Event types",
         options=sorted(df["event_type"].unique()),
@@ -76,10 +79,10 @@ df_f = df[
     (df["event_type"].isin(selected_event_types))
 ]
 
-monthly_f = monthly[
-    (monthly["country"].isin(selected_countries)) &
-    (monthly["year_month_dt"].dt.year.between(*selected_years))
-]
+monthly_f = df_f.groupby(["year_month", "country"]).agg(
+    incidents=("event_id_cnty", "count"), fatalities=("fatalities", "sum")
+).reset_index()
+monthly_f["year_month_dt"] = pd.to_datetime(monthly_f["year_month"])
 
 # ── Page header ───────────────────────────────────────────
 page_header(
@@ -135,7 +138,7 @@ with left:
     )
     fig1.update_traces(textposition="outside")
     fig1.update_layout(showlegend=False, height=350)
-    st.plotly_chart(fig1, use_container_width=True)
+    st.plotly_chart(fig1, width="stretch")
 
 with right:
     by_type = (
@@ -152,7 +155,7 @@ with right:
         hole=0.4,
     )
     fig2.update_layout(height=350)
-    st.plotly_chart(fig2, use_container_width=True)
+    st.plotly_chart(fig2, width="stretch")
 
 # ── Monthly trend ─────────────────────────────────────────
 st.markdown("### Monthly Trend")
@@ -170,7 +173,7 @@ fig3 = px.line(
     template="plotly_dark",
 )
 fig3.update_layout(hovermode="x unified", height=400)
-st.plotly_chart(fig3, use_container_width=True)
+st.plotly_chart(fig3, width="stretch")
 
 # ── Navigation cards ──────────────────────────────────────
 cards = [
@@ -199,14 +202,14 @@ for col, (icon_name, label, desc, page) in zip(cols, cards):
             <div style="color:#606480;font-size:0.78rem;margin-top:4px;">{desc}</div>
         </div>
         """, unsafe_allow_html=True)
-        if st.button(f"Open {label}", key=f"btn_{page}", use_container_width=True):
+        if st.button(f"Open {label}", key=f"btn_{page}", width="stretch"):
             st.switch_page(page)
 
 # ── Raw data ──────────────────────────────────────────────
 with st.expander("View raw data sample (50 rows)"):
     st.dataframe(
         df_f.sort_values("event_date", ascending=False).head(50),
-        use_container_width=True,
+        width="stretch",
     )
 
 

@@ -4,13 +4,14 @@
 {% block content %}
 
 <div class="page-header">
-    <div class="eyebrow">Analysis</div>
-    <h1>Conflict Hotspots</h1>
+    <h1>Conflict hotspots</h1>
     <p class="subtitle">
         Concentration of violence by region, locality and armed group.
         {{ n_regions }} administrative regions, {{ n_actors }} distinct actors.
     </p>
 </div>
+
+{% include 'components/filters.html' %}
 
 <h2 class="section-title">Regions</h2>
 
@@ -19,7 +20,7 @@
         <div class="chart-title">Top 15 regions by incident count</div>
         <div class="chart-meta">coloured by country</div>
     </div>
-    {{ chart_regions | safe }}
+    {{ chart_regions | plotly_chart }}
 </div>
 
 <h2 class="section-title">Localities and actors</h2>
@@ -30,17 +31,17 @@
         <div class="chart-head">
             <div class="chart-title">Top 10 localities by fatalities</div>
         </div>
-        {{ chart_locations | safe }}
+        {{ chart_locations | plotly_chart }}
     </div>
 
     <div class="card chart-container">
         <div class="chart-head">
             <div class="chart-title">Top 10 actors by incident count</div>
         </div>
-        {{ chart_actors | safe }}
+        {{ chart_actors | plotly_chart }}
         <p class="chart-note">
             Actor names are truncated on the axis, the full name appears on hover.
-            ACLED records the primary actor only.
+            Counts use ACLED's primary actor (actor1).
         </p>
     </div>
 
@@ -51,8 +52,8 @@
     <span class="section-note">20 highest fatality counts on record</span>
 </h2>
 
-<div class="card card--flush" style="overflow-x:auto;">
-    <table class="data-table">
+<div class="card card--flush"><div class="table-scroll">
+    <table class="data-table" data-interactive-table="deadliest-incidents"><caption class="sr-only">The 20 deadliest recorded incidents matching the selected filters</caption>
         <thead>
             <tr>
                 <th>Date</th>
@@ -83,6 +84,6 @@
             {% endfor %}
         </tbody>
     </table>
-</div>
+</div></div>
 
 {% endblock %}

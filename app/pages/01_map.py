@@ -1,18 +1,16 @@
 # app/pages/02_map.py
-from utils.style import apply_global_style, page_header
-apply_global_style()
-import streamlit as st
-import folium
 import html
-from folium.plugins import MarkerCluster, HeatMap
-from streamlit_folium import st_folium
+
+import folium
 import pandas as pd
-
-from utils.data_loader import load_main_data, EVENT_COLORS
-
-
+import streamlit as st
+from folium.plugins import HeatMap, MarkerCluster
+from streamlit_folium import st_folium
+from utils.data_loader import EVENT_COLORS, load_main_data
+from utils.style import apply_global_style, page_header
 
 st.set_page_config(page_title="Map", page_icon="https://img.icons8.com/ios/50/ffffff/map.png", layout="wide")
+apply_global_style()
 page_header(
     title="Conflict Map",
     subtitle="Interactive visualization of all conflict incidents."
@@ -28,7 +26,11 @@ with col1:
         default=["Burkina Faso", "Mali", "Niger"]
     )
 with col2:
-    years = st.slider("Year range", 2020, 2025, (2022, 2025))
+    year_min, year_max = int(df["year"].min()), int(df["year"].max())
+    years = (
+        st.slider("Year range", year_min, year_max, (max(year_min, year_max - 3), year_max))
+        if year_min < year_max else (year_min, year_max)
+    )
 with col3:
     map_type = st.radio("Map type", ["Incidents", "Heatmap"], horizontal=True)
 with col4:
@@ -49,9 +51,8 @@ if max_points != "All":
     if len(df_f) > max_points:
         # Sample but keep deadliest events (sort by fatalities first)
         df_deadly  = df_f[df_f["fatalities"] > 0].nlargest(max_points // 2, "fatalities")
-        df_sample  = df_f[df_f["fatalities"] == 0].sample(
-            min(max_points // 2, len(df_f[df_f["fatalities"] == 0])),
-            random_state=42
+        df_sample = df_f.drop(index=df_deadly.index).sample(
+            max_points - len(df_deadly), random_state=42
         )
         df_f = pd.concat([df_deadly, df_sample]).drop_duplicates()
 
@@ -59,7 +60,7 @@ st.caption(f"Displaying **{len(df_f):,}** incidents")
 
 # --- Build map (cached by filter parameters)
 @st.cache_data
-def build_incident_map(data_hash, _df):
+def build_incident_map(data):
     """Build Folium incident map — cached to avoid rebuild on every interaction."""
     def _safe(value) -> str:
         if value is None:
@@ -69,7 +70,7 @@ def build_incident_map(data_hash, _df):
     m = folium.Map(
         location=[15.0, -2.0],
         zoom_start=6,
-        tiles="CartoDB dark_matter",
+        tiles="OpenStreetMap",
     )
 
     cluster = MarkerCluster(
@@ -77,11 +78,12 @@ def build_incident_map(data_hash, _df):
     ).add_to(m)
 
     # Vectorized color mapping
-    _df["color"] = _df["event_type"].map(EVENT_COLORS).fillna("#95a5a6")
-    _df["radius"] = (_df["fatalities"] * 0.5 + 4).clip(4, 20)
+    data = data.copy()
+    data["color"] = data["event_type"].map(EVENT_COLORS).fillna("#95a5a6")
+    data["radius"] = (data["fatalities"] * 0.5 + 4).clip(4, 20)
 
     # Add markers — still a loop but on filtered/limited data
-    for row in _df.itertuples():
+    for row in data.itertuples():
         popup_html = (
             f"<div style='font-family:Arial;font-size:12px;width:200px;'>"
             f"<b style='color:{row.color};'>{_safe(row.event_type)}</b><br>"
@@ -123,14 +125,14 @@ def build_incident_map(data_hash, _df):
 
 
 @st.cache_data
-def build_heatmap(_df):
+def build_heatmap(data):
     """Build Folium heatmap — cached."""
     m = folium.Map(
         location=[15.0, -2.0],
         zoom_start=6,
-        tiles="CartoDB dark_matter",
+        tiles="OpenStreetMap",
     )
-    heat_data = _df[["latitude", "longitude", "fatalities"]].copy()
+    heat_data = data[["latitude", "longitude", "fatalities"]].copy()
     heat_data["fatalities"] = heat_data["fatalities"].clip(lower=1)
     HeatMap(
         heat_data.values.tolist(),
@@ -148,10 +150,8 @@ if df_f.empty:
 else:
     with st.spinner("Building map..."):
         if map_type == "Incidents":
-            # Use a hash of filters as cache key
-            cache_key = f"{countries}_{years}_{len(df_f)}"
-            m = build_incident_map(cache_key, df_f)
+            m = build_incident_map(df_f)
         else:
             m = build_heatmap(df_f)
 
-    st_folium(m, width="100%", height=580, returned_objects=[])
+    st_folium(m, use_container_width=True, height=580, returned_objects=[])

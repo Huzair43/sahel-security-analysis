@@ -1,0 +1,9 @@
+IBM Plex Sans (Latin variable, weights 400–700) and IBM Plex Mono (Latin, 400/500).
+Unmodified WOFF2 files served by Google Fonts, downloaded 2026-11-24.
+Copyright © 2017 IBM Corp. with Reserved Font Name "Plex".
+Distributed under the SIL Open Font License 1.1; see OFL.txt.
+
+https://fonts.google.com/specimen/IBM+Plex+Sans
+https://fonts.google.com/specimen/IBM+Plex+Mono
+https://github.com/google/fonts/tree/main/ofl/ibmplexsans
+https://github.com/google/fonts/tree/main/ofl/ibmplexmono

@@ -1,3 +1,6 @@
+from html import escape
+from textwrap import wrap
+
 import plotly.express as px
 from flask import Blueprint, render_template
 
@@ -8,7 +11,8 @@ from flask_app.theme import (
     finalize,
     hide_axis,
 )
-from flask_app.utils.data_loader import COUNTRY_COLORS, EVENT_COLORS, load_main_data
+from flask_app.utils.data_loader import COUNTRY_COLORS, EVENT_COLORS
+from flask_app.utils.views import filtered_data
 
 hotspots_bp = Blueprint("hotspots", __name__)
 
@@ -16,13 +20,18 @@ _MAX_LABEL = 26
 
 
 def _shorten(name: str) -> str:
-    """Étiquette d'axe lisible. Le nom complet reste dans le survol."""
-    return name if len(name) <= _MAX_LABEL else name[: _MAX_LABEL - 1] + "…"
+    """Use two readable lines, retaining the country/faction suffix when needed."""
+    lines = wrap(name, width=_MAX_LABEL, break_long_words=False)
+    if len(lines) <= 2:
+        return "<br>".join(escape(line) for line in lines)
+    return escape(lines[0]) + "<br>…" + escape(name[-(_MAX_LABEL - 1):].lstrip())
 
 
 @hotspots_bp.route("/hotspots")
 def hotspots():
-    df = load_main_data()
+    df = filtered_data()
+    if df.empty:
+        return render_template("empty.html")
 
     # ── Chart 1 : 15 premières régions ───────────────────────────────────────
     top_regions = (
@@ -96,11 +105,11 @@ def hotspots():
     top_actors["label"] = top_actors["incidents"].map("{:,}".format)
 
     fig3 = px.bar(
-        top_actors, x="incidents", y="short",
+        top_actors, x="incidents", y="actor1",
         orientation="h", text="label",
         color="incidents", color_continuous_scale=SEQUENTIAL,
         custom_data=["actor1", "fatalities"],
-        labels={"incidents": "Incidents", "short": ""},
+        labels={"incidents": "Incidents", "actor1": ""},
     )
     fig3.update_traces(
         textposition="outside",
@@ -114,6 +123,8 @@ def hotspots():
     bar_categories(fig3, axis="y")
     hide_axis(fig3, axis="x")
     fig3.update_yaxes(categoryorder="total ascending")
+    # Truncated labels can collide; keep full names as category coordinates.
+    fig3.update_yaxes(tickmode="array", tickvals=top_actors["actor1"], ticktext=top_actors["short"])
     chart_actors = fig3.to_html(**PLOTLY_OPTS)
 
     # ── Incidents les plus meurtriers ────────────────────────────────────────
@@ -133,6 +144,6 @@ def hotspots():
         chart_actors=chart_actors,
         deadliest=deadliest,
         event_colors=EVENT_COLORS,
-        n_regions=df["admin1"].nunique(),
+        n_regions=df.groupby(["country", "admin1"]).ngroups,
         n_actors=df["actor1"].nunique(),
     )

@@ -1,21 +1,48 @@
+from functools import lru_cache
+from io import BytesIO
+
 import plotly.express as px
-from flask import Blueprint, render_template
+from flask import Blueprint, render_template, send_file
+from plotly.offline import get_plotlyjs, get_plotlyjs_version
 
 from flask_app.theme import PLOTLY_OPTS, bar_categories, finalize, hide_axis
 from flask_app.utils.data_loader import (
     COUNTRY_COLORS,
     EVENT_COLORS,
-    load_main_data,
-    load_monthly_by_country,
 )
+from flask_app.utils.views import filtered_data, monthly_views
 
 main_bp = Blueprint("main", __name__)
 
 
+@lru_cache(maxsize=1)
+def _plotly_bundle():
+    return get_plotlyjs().encode("utf-8")
+
+
+@main_bp.app_context_processor
+def plotly_version():
+    return {"plotly_js_version": get_plotlyjs_version()}
+
+
+@main_bp.route("/assets/plotly.min.js")
+def plotly_js():
+    """Serve the JavaScript bundle matching the installed Python library."""
+    return send_file(
+        BytesIO(_plotly_bundle()),
+        mimetype="application/javascript",
+        download_name="plotly.min.js",
+        etag=get_plotlyjs_version(),
+        max_age=86400,
+    )
+
+
 @main_bp.route("/")
 def index():
-    df      = load_main_data()
-    monthly = load_monthly_by_country()
+    df = filtered_data()
+    if df.empty:
+        return render_template("empty.html")
+    monthly, _, _ = monthly_views(df)
 
     # ── KPIs ─────────────────────────────────────────────────────────────────
     most_affected  = df.groupby("country")["event_id_cnty"].count().idxmax()
@@ -90,6 +117,15 @@ def index():
         textposition="outside",
         hovertemplate="<b>%{y}</b><br>%{x:,} incidents<br>%{customdata[0]:.2f}% of total<extra></extra>",
     )
+    event_labels = {
+        "Violence against civilians": "Violence against<br>civilians",
+        "Explosions/Remote violence": "Explosions /<br>remote violence",
+        "Strategic developments": "Strategic<br>developments",
+    }
+    fig2.update_yaxes(
+        tickmode="array", tickvals=by_type["event_type"],
+        ticktext=[event_labels.get(event, event) for event in by_type["event_type"]],
+    )
     # Marge droite réservée aux étiquettes : avec cliponaxis=False elles se
     # dessinent dans la marge, hors de la zone de tracé, sans être rognées.
     finalize(fig2, height=340, pad="x", pad_pct=0.02, legend=False,
@@ -104,7 +140,8 @@ def index():
         color="country", color_discrete_map=COUNTRY_COLORS,
         labels={"year_month_dt": "", "incidents": "Incidents", "country": ""},
     )
-    fig3.update_traces(line=dict(width=1.6), hovertemplate="%{y:,}")
+    fig3.update_traces(line=dict(width=2.2), hovertemplate="%{y:,}")
+    fig3.update_xaxes(hoverformat="%b %Y")
     finalize(fig3, height=340, hovermode="x unified",
              margin=dict(l=8, r=8, t=32, b=8))
     chart_monthly = fig3.to_html(**PLOTLY_OPTS)
@@ -130,4 +167,11 @@ def index():
         chart_monthly=chart_monthly,
         raw_data=raw_data,
         event_colors=EVENT_COLORS,
+        n_months=monthly["year_month"].nunique(),
+        country_cards=[{
+            "name": row.country,
+            "incidents": f"{row.incidents:,}",
+            "share": round(row.incidents / len(df) * 100, 1),
+            "color": COUNTRY_COLORS.get(row.country),
+        } for row in by_country.itertuples()],
     )

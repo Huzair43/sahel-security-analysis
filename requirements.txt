@@ -1,16 +1,15 @@
 requests>=2.31
-pandas>=2.0
+pandas>=2.0,<4
 python-dotenv>=1.0
-numpy>=1.24
-plotly>=5.18
+numpy>=1.24,<3
+plotly>=5.24,<8
 folium>=0.15
 
 # Streamlit (app existante — conservée)
-streamlit>=1.30
+streamlit>=1.49,<2
 streamlit-folium>=0.20
 
 # Flask (nouvelle app)
-flask>=3.0
+flask>=3.0,<4
 flask-compress>=1.14
 gunicorn>=21.2
-python-dotenv>=1.0

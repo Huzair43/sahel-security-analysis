@@ -17,14 +17,45 @@ colour encodes event type, filtering runs entirely in the browser.*
 ## What it does
 
 - Visualizes 23,000+ conflict incidents on an interactive WebGL map with real-time client-side filtering
-- Tracks monthly trends, detects anomalies (Z-score), and projects a 6-month forecast via linear regression
+- Tracks monthly trends and projects a 6-month baseline via linear regression; the temporal notebook also detects anomalies (Z-score)
 - Identifies geographic hotspots and most active armed groups
 - Quantifies the conflict-inflation relationship through a Bayesian hierarchical model (PyMC, ArviZ)
 - Exposes an AI analyst powered by a RAG pipeline: answers are constrained to context retrieved from the ACLED dataset
 
+The Flask dashboard has a responsive workspace with a navy sidebar, a light
+analytical canvas, and a persistent dark mode. Navigation updates the content
+without reloading the shell or losing the analyst conversation. IBM Plex fonts
+are served locally with `font-display: swap`; the interface does not wait on an
+external font service.
+
+The interface follows the restrained dashboard principles in
+[Impeccable's Operate guide](https://github.com/pbakaus/impeccable/blob/main/skill/reference/operate.md):
+precise headings, persistent filter labels, source and dataset coverage near
+the analysis, stable metric values, and consistent controls. The dataset
+assistant states explicitly that it uses the full study dataset independently
+of page filters.
+
+- Country and year filters carry across the overview, trends and hotspots.
+- The map offers incident and density layers, event filters, shareable views,
+  selection exports, and a fit-to-selection control. Zoom is available through
+  visible +/− buttons, the mouse wheel and two-finger pinching, including in
+  the enlarged view.
+- Tables support search, sorting, pagination, and CSV export of matching rows.
+- Charts can be enlarged or downloaded as PNGs. Their library loads after the
+  page content so the dashboard remains readable during loading.
+- Navigation and action icons share one local SVG collection in
+  `flask_app/static/icons.svg`, with consistent strokes, explicit sort direction,
+  and distinct image export, map framing and notification symbols.
+- Page search opens with `Ctrl+K` or `⌘K`. Tabs, dialogs and mobile navigation
+  support the keyboard, visible focus, and reduced-motion preferences.
+
 ![Overview](docs/screenshots/overview.png)
 
 *Key metrics, distribution by country and by event type, monthly trend.*
+
+Also available: [mobile layout](docs/screenshots/overview-mobile.png) and
+[dark theme](docs/screenshots/overview-dark.png), plus the
+[icon collection](docs/screenshots/icons.png).
 
 ![Trend and projection](docs/screenshots/trends-forecast.png)
 
@@ -32,8 +63,9 @@ colour encodes event type, filtering runs entirely in the browser.*
 
 ![AI analyst](docs/screenshots/ai-chat.png)
 
-*Questions answered from context retrieved in the ACLED DataFrame with Pandas,
-then passed to Llama 3.1 through Groq.*
+*The persistent analyst panel offers suggested questions and conversation
+controls. Answers use retrieved ACLED context when a configured provider is
+available; the panel reports provider availability explicitly.*
 
 ---
 
@@ -59,10 +91,13 @@ flask_app/
 │   ├── backend_local.py   # Gemma via Ollama (local Docker)
 │   └── backend_groq.py    # Llama 3.1 via Groq API (production)
 ├── utils/
-│   └── data_loader.py     # lru_cache data loading
+│   ├── data_loader.py     # lru_cache data loading
+│   └── views.py           # Shared filters and page metadata
 ├── theme.py         # Design system: colour palettes + global Plotly template
-├── static/css/      # Design tokens and components (no CSS framework)
-└── templates/       # Jinja2 templates extending base.html
+├── static/
+│   ├── css/         # Light/dark design tokens and responsive components
+│   └── js/          # Navigation, tables, chart controls and persistent chat
+└── templates/       # Jinja2 views, shared filters and SVG icon components
 ```
 
 ---
@@ -97,6 +132,9 @@ The AI analyst uses a two-stage pipeline:
 
 ### Flask app (local)
 
+Use Python 3.12 or newer. Docker and Render use the 3.12 series, configured
+with `.python-version` ([Render version selection](https://render.com/docs/python-version)).
+
 ```bash
 python -m venv .venv
 source .venv/bin/activate   # macOS, Linux
@@ -116,6 +154,10 @@ python run.py
 ```
 
 App available at `http://localhost:5000`.
+The local runner automatically reloads edited templates.
+The local development server has debug mode disabled by default. Set
+`FLASK_DEBUG=1` explicitly when developing. Production uses Gunicorn.
+Maps use OpenStreetMap tiles and do not require a basemap API key.
 
 ### With local AI (Gemma via Ollama)
 
@@ -137,12 +179,69 @@ Then run `python run.py`.
 ### Full Docker setup (Flask + Ollama)
 
 ```bash
-docker-compose up --build
+docker compose up --build
 ```
 
-Ollama pulls the model on first start. `depends_on` only waits for the Ollama
-container to start, not for the pull to finish, so the chat returns an error
-until the model is downloaded (a few minutes on first run).
+Requires Docker Compose 2.24 or newer. Compose waits for Ollama to become
+healthy and for the selected model to finish downloading before starting Flask.
+The `.env` file is optional for this local setup. The Ollama API is exposed
+only on localhost.
+
+### Streamlit version
+
+```bash
+streamlit run app/Overview.py
+```
+
+### Refresh ACLED data
+
+Set `ACLED_USERNAME` and `ACLED_PASSWORD` in `.env`, adjust the collection
+dates if needed, then run `python main.py`. The pipeline saves the original
+API response, the cleaned incidents and all three monthly aggregates. An API
+error aborts collection rather than publishing a partial download. Restart
+the dashboards after refreshing data to clear their in-memory caches.
+
+### Development checks
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest -q
+ruff check .
+pip-audit
+docker compose config -q
+```
+
+The tests cover Flask pages and APIs, chat providers with mocked responses,
+RAG filters, ACLED pagination and token refresh, dataset consistency,
+Streamlit interactions, and frontend JavaScript. Node.js is required for
+the JavaScript regression check; that check is skipped if Node is absent.
+
+For desktop and mobile browser checks, use Node.js 24 or newer:
+
+```bash
+npm ci
+npx playwright install chromium
+npm run test:ui
+```
+
+The browser suite starts and stops its own Flask server on port 5052. It covers
+navigation, theme persistence, shared filters, tables and exports, map layers,
+keyboard controls, chat interactions with a mocked provider, and automated
+accessibility checks of the interface in both themes. Plotly's generated chart
+internals are excluded from the automated accessibility scan. Python remains
+the only runtime required to serve the dashboard; Node is used for development
+checks. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to use an existing Chromium binary.
+
+### Analysis notebooks
+
+Install the optional notebook dependencies with
+`pip install -r requirements-analysis.txt`. Notebooks 03 and 04 run from the
+committed data without API credentials. Notebook 04 keeps historical source
+exploration in Markdown and uses the saved IMF observations by default; set
+`REFRESH_IMF_DATA=1` to fetch updated historical estimates. Notebook 01 requires
+the original aggregate ACLED export in `data/raw/`, which is not tracked.
+Notebook 05 runs the PyMC models and saves every posterior draw; full sampling
+is separate from the application regression tests.
 
 ---
 
@@ -155,13 +254,17 @@ inflation(t) = α_country + β x conflict_z(t-1) + ε
 
 Priors:
   α_country ~ Normal(μ_α, σ_α)   # country-specific intercept
-  β         ~ Normal(0, 2)        # shared conflict effect
-  σ         ~ HalfNormal(5)
+  μ_α       ~ Normal(4, 3)
+  σ_α       ~ HalfNormal(2)
+  β         ~ Normal(0, 1.5)      # shared conflict effect
+  σ         ~ HalfNormal(4)
 ```
 
-**Result:** β = -0.416, 94% HDI [-2.302, +1.399]. The HDI includes zero: no credible causal effect can be established at the country-year aggregation level. This null result is methodologically expected given N=12 and the mismatch between local conflict dynamics and national CPI.
+**Result:** β = -0.416, 94% HDI [-2.302, +1.399]. The HDI includes zero: the model does not establish a positive or negative association at the country-year aggregation level. The small sample (N=12) and the mismatch between local conflict dynamics and national CPI limit precision. This observational regression does not establish causality.
 
-Sampled with NUTS, 4 chains x 4,000 draws, all R-hat = 1.0.
+Configured with NUTS, 4 chains x 4,000 draws, 3,000 tuning steps and
+`target_accept=0.99`. The committed visualization file contains 1,000 saved
+draws; the summary statistics were calculated on the full fitted posterior.
 
 ---
 

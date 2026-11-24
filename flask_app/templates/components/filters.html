@@ -1,0 +1,23 @@
+{% from 'components/icons.html' import icon %}
+<form class="dataset-filters" method="get" action="{{ url_for(request.endpoint) }}" data-view-filters>
+    <div class="filter-heading">{{ icon('filter', 18) }} <span>Filter data</span></div>
+    <label class="filter-field">
+        <span class="filter-field-label">Country</span>
+        <span class="select-field">
+        <select name="country" aria-label="Filter by country">
+            <option value="">All countries</option>
+            {% for country in study_countries %}<option value="{{ country }}" {% if country == selected_country %}selected{% endif %}>{{ country }}</option>{% endfor %}
+        </select>{{ icon('chevron', 16) }}</span>
+    </label>
+    <label class="filter-field">
+        <span class="filter-field-label">Year</span>
+        <span class="select-field">
+        <select name="year" aria-label="Filter by year">
+            <option value="">All years</option>
+            {% for year in study_years %}<option value="{{ year }}" {% if year|string == selected_year %}selected{% endif %}>{{ year }}</option>{% endfor %}
+        </select>{{ icon('chevron', 16) }}</span>
+    </label>
+    <button class="btn btn-secondary filter-submit" type="submit">Apply filters</button>
+    {% if selected_country or selected_year %}<a class="filter-reset" href="{{ url_for(request.endpoint) }}">{{ icon('reset', 16) }} Reset filters</a>{% endif %}
+    <span class="filter-context filter-auto">Filters update automatically</span>
+</form>

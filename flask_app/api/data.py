@@ -3,7 +3,7 @@ Data API blueprint: JSON endpoints consumed by Plotly.js on the client side.
 """
 import pandas as pd
 import plotly.express as px
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, current_app, jsonify, request
 
 from flask_app.theme import (
     FONT_MONO,
@@ -24,6 +24,13 @@ from flask_app.utils.data_loader import (
 )
 
 data_bp = Blueprint("data", __name__)
+
+
+def _records(df: pd.DataFrame):
+    # Pandas converts missing/non-finite values to null, which is valid JSON.
+    return current_app.response_class(
+        df.to_json(orient="records", date_format="iso"), mimetype="application/json"
+    )
 
 # ── Données JSON ──────────────────────────────────────────────────────────────
 
@@ -47,19 +54,19 @@ def monthly():
     df = load_monthly_by_country()
     if country:
         df = df[df["country"] == country]
-    return jsonify(df.drop(columns=["year_month_dt"]).to_dict(orient="records"))
+    return _records(df.drop(columns=["year_month_dt"]))
 
 
 @data_bp.route("/data/monthly-type")
 def monthly_type():
     df = load_monthly_by_type()
-    return jsonify(df.drop(columns=["year_month_dt"]).to_dict(orient="records"))
+    return _records(df.drop(columns=["year_month_dt"]))
 
 
 @data_bp.route("/data/monthly-total")
 def monthly_total():
     df = load_monthly_total()
-    return jsonify(df.drop(columns=["year_month_dt"]).to_dict(orient="records"))
+    return _records(df.drop(columns=["year_month_dt"]))
 
 
 # ── Données carte (JSON compact, chargé une seule fois) ──────────────────────
@@ -84,7 +91,7 @@ def map_points():
         "lc": df["location"],
         "ac": df["actor1"],
     })
-    return jsonify(out.to_dict(orient="records"))
+    return _records(out)
 
 
 # ── Carte Plotly (WebGL, supporte 23 000+ points sans lag) ───────────────────
@@ -103,7 +110,7 @@ def _build_scatter_map(df: pd.DataFrame) -> str:
     df["date_str"]   = df["event_date"].astype(str).str[:10]
     df["fatalities"] = df["fatalities"].astype(int)
 
-    fig = px.scatter_mapbox(
+    fig = px.scatter_map(
         df,
         lat="latitude", lon="longitude",
         color="event_type",
@@ -128,7 +135,7 @@ def _build_scatter_map(df: pd.DataFrame) -> str:
             "actor1":     "Actor",
             "fatalities": "Fatalities",
         },
-        mapbox_style="carto-darkmatter",
+        map_style="open-street-map",
         center={"lat": 15.0, "lon": -2.0},
         zoom=5,
         opacity=0.72,
@@ -157,12 +164,12 @@ def _build_density_map(df: pd.DataFrame) -> str:
     df = df.copy()
     df["weight"] = (df["fatalities"].clip(lower=1))
 
-    fig = px.density_mapbox(
+    fig = px.density_map(
         df,
         lat="latitude", lon="longitude",
         z="weight",
         radius=14,
-        mapbox_style="carto-darkmatter",
+        map_style="open-street-map",
         center={"lat": 15.0, "lon": -2.0},
         zoom=5,
         color_continuous_scale=SEQUENTIAL,
@@ -189,10 +196,19 @@ def map_chart():
     """Retourne le HTML Plotly de la carte, injecté directement dans la page."""
     df = load_main_data().copy()
 
-    countries  = request.args.getlist("countries") or ["Burkina Faso", "Mali", "Niger"]
-    year_start = int(request.args.get("year_start", 2020))
-    year_end   = int(request.args.get("year_end",   2025))
+    countries = request.args.getlist("countries") or df["country"].unique().tolist()
+    try:
+        year_start = int(request.args.get("year_start", int(df["year"].min())))
+        year_end = int(request.args.get("year_end", int(df["year"].max())))
+    except (TypeError, ValueError):
+        return jsonify({"error": "Years must be integers."}), 400
+    if not 1 <= year_start <= year_end <= 9999:
+        return jsonify({"error": "Invalid year range."}), 400
+    if not set(countries).issubset(set(df["country"].unique())):
+        return jsonify({"error": "Unknown country."}), 400
     map_type   = request.args.get("map_type", "incidents")
+    if map_type not in {"incidents", "heatmap"}:
+        return jsonify({"error": "Map type must be 'incidents' or 'heatmap'."}), 400
 
     df_f = df[
         df["country"].isin(countries) &

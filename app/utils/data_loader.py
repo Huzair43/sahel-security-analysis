@@ -1,8 +1,10 @@
+import os
+from pathlib import Path
+
 import pandas as pd
 import streamlit as st
-import os
 
-PROCESSED_PATH = "data/processed/"
+PROCESSED_PATH = Path(__file__).resolve().parents[2] / "data" / "processed"
 
 @st.cache_data
 def load_main_data() -> pd.DataFrame:

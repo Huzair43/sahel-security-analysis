@@ -1,0 +1,7 @@
+{% extends 'base.html' %}
+{% from 'components/icons.html' import icon %}
+{% block content %}
+<div class="page-header"><h1>{{ page_name }}</h1><p class="subtitle">Recorded conflict data across the study region.</p></div>
+{% include 'components/filters.html' %}
+<div class="empty-state card">{{ icon('search', 36) }}<h2>No incidents in this view</h2><p>Try another country or a wider time period.</p><a class="btn btn-primary" href="{{ url_for(request.endpoint) }}">Reset filters</a></div>
+{% endblock %}

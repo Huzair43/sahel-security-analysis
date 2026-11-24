@@ -1,14 +1,14 @@
 {% extends "base.html" %}
+{% from 'components/icons.html' import icon %}
 {% block title %}Bayesian : Sahel Security Analysis{% endblock %}
 
 {% block content %}
 
 <div class="page-header">
-    <div class="eyebrow">Model</div>
-    <h1>Bayesian Analysis</h1>
+    <h1>Bayesian analysis</h1>
     <p class="subtitle">
-        Does conflict intensity move consumer price inflation the following year?
-        Hierarchical linear regression, PyMC.
+        Association between conflict intensity and national consumer price
+        inflation in the following year. Bayesian hierarchical regression.
     </p>
 </div>
 
@@ -34,12 +34,12 @@
     <div class="stat-card">
         <div class="label">P(β &gt; 0)</div>
         <div class="value">{{ kpis.prob_pos }}</div>
-        <div class="delta">conflict raises inflation</div>
+        <div class="delta">positive association</div>
     </div>
     <div class="stat-card">
         <div class="label">P(β &lt; 0)</div>
         <div class="value">{{ kpis.prob_neg }}</div>
-        <div class="delta">conflict lowers inflation</div>
+        <div class="delta">negative association</div>
     </div>
 </div>
 
@@ -53,9 +53,9 @@
 <div class="card chart-container">
     <div class="chart-head">
         <div class="chart-title">Posterior density</div>
-        <div class="chart-meta">16,000 draws, 4 chains</div>
+        <div class="chart-meta">{{ n_draws }} saved posterior draws</div>
     </div>
-    {{ chart_posterior | safe }}
+    {{ chart_posterior | plotly_chart }}
 </div>
 
 <!-- ── Scatter ─────────────────────────────────────────────────────────── -->
@@ -70,7 +70,7 @@
         <div class="chart-title">Conflict at T minus 1 against inflation at T</div>
         <div class="chart-meta">{{ n_obs }} country years</div>
     </div>
-    {{ chart_scatter | safe }}
+    {{ chart_scatter | plotly_chart }}
 </div>
 
 <!-- ── Interpretation ──────────────────────────────────────────────────── -->
@@ -115,8 +115,8 @@
         </table>
         <div class="prose">
             <p>
-                P(β &gt; 0) = {{ "%.1f"|format(model.prob_pos) }}%, conflict may raise inflation.<br>
-                P(β &lt; 0) = {{ "%.1f"|format(model.prob_neg) }}%, conflict may lower it.
+                P(β &gt; 0) = {{ "%.1f"|format(model.prob_pos) }}%, probability of a positive coefficient.<br>
+                P(β &lt; 0) = {{ "%.1f"|format(model.prob_neg) }}%, probability of a negative coefficient.
                 Neither is conclusive. Sub national monthly price data would
                 substantially improve the model.
             </p>
@@ -127,19 +127,19 @@
 
 <!-- ── Model spec ──────────────────────────────────────────────────────── -->
 <details class="disclosure" style="margin-top:var(--sp-5);">
-    <summary>Model specification and sampling</summary>
+    <summary>{{ icon('next', 18) }} Model specification and sampling</summary>
     <div class="card" style="margin-top:var(--sp-2);">
         <div class="prose">
-            <pre class="code-block">μ_α ~ Normal(3, 5)
-σ_α ~ HalfNormal(3)
+            <pre class="code-block">μ_α ~ Normal(4, 3)
+σ_α ~ HalfNormal(2)
 α_c ~ Normal(μ_α, σ_α)     # country specific intercept
-β   ~ Normal(0, 2)         # effect shared across countries
-σ   ~ HalfNormal(5)
+β   ~ Normal(0, 1.5)       # effect shared across countries
+σ   ~ HalfNormal(4)
 inflation ~ Normal(α_c + β × conflict_z, σ)</pre>
             <p>
                 <strong>Sampling.</strong> NUTS, 4,000 draws over 4 chains,
-                16,000 posterior samples, 2,000 tuning steps,
-                target_accept 0.95, all R hat at 1.0.<br>
+                16,000 posterior samples, 3,000 tuning steps,
+                target_accept 0.99.<br>
                 <strong>Software.</strong> PyMC v5, ArviZ, Python 3.10.
             </p>
         </div>

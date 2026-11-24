@@ -1,15 +1,11 @@
 # app/pages/04_hotspots.py
-from utils.style import apply_global_style, page_header
-apply_global_style()
-import streamlit as st
 import plotly.express as px
-
-from utils.data_loader import load_main_data, EVENT_COLORS, COUNTRY_COLORS
-
-from utils.icons import icon
-
+import streamlit as st
+from utils.data_loader import COUNTRY_COLORS, load_main_data
+from utils.style import apply_global_style, page_header
 
 st.set_page_config(page_title="Hotspots", page_icon="https://img.icons8.com/ios/50/ffffff/target.png", layout="wide")
+apply_global_style()
 page_header(
     title="Conflict Hotspots",
     subtitle="Most affected regions, locations, and armed groups."
@@ -18,7 +14,7 @@ page_header(
 df = load_main_data()
 
 countries   = st.session_state.get("countries",   ["Burkina Faso", "Mali", "Niger"])
-years       = st.session_state.get("years",       (2020, 2025))
+years       = st.session_state.get("years",       (int(df["year"].min()), int(df["year"].max())))
 event_types = st.session_state.get("event_types", list(df["event_type"].unique()))
 
 df_f = df[
@@ -46,7 +42,7 @@ fig1 = px.bar(
     text="incidents",
 )
 fig1.update_layout(height=500, yaxis={"categoryorder": "total ascending"})
-st.plotly_chart(fig1, use_container_width=True)
+st.plotly_chart(fig1, width="stretch")
 
 st.markdown("---")
 
@@ -72,7 +68,7 @@ with col1:
         text="fatalities",
     )
     fig2.update_layout(height=400, yaxis={"categoryorder": "total ascending"}, showlegend=False)
-    st.plotly_chart(fig2, use_container_width=True)
+    st.plotly_chart(fig2, width="stretch")
 
 with col2:
     st.markdown("### Top 10 Most Active Armed Groups")
@@ -94,7 +90,7 @@ with col2:
         text="incidents",
     )
     fig3.update_layout(height=400, yaxis={"categoryorder": "total ascending"})
-    st.plotly_chart(fig3, use_container_width=True)
+    st.plotly_chart(fig3, width="stretch")
 
 # --- Fatality intensity table
 st.markdown("---")
@@ -106,4 +102,4 @@ deadliest = (
     .head(20)
     .reset_index(drop=True)
 )
-st.dataframe(deadliest, use_container_width=True)
+st.dataframe(deadliest, width="stretch")

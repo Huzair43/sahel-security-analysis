@@ -12,28 +12,40 @@ Usage dans une route :
     finalize(fig, height=340, pad="y")      # pad = axe portant les étiquettes
     html = fig.to_html(**PLOTLY_OPTS)
 """
+import re
+
 import plotly.graph_objects as go
 import plotly.io as pio
+from markupsafe import Markup
+
+
+def deferred_chart(html: str) -> Markup:
+    """Let the page paint before loading and rendering the Plotly bundle."""
+    def defer_script(match):
+        attributes = re.sub(r'\s+type\s*=\s*([\"\']).*?\1', '', match.group(1), flags=re.IGNORECASE)
+        return f'<script type="application/sahel-chart"{attributes}>'
+
+    return Markup(re.sub(r'<script\b([^>]*)>', defer_script, html, flags=re.IGNORECASE))
 
 # ── Surfaces et encres (miroir des tokens CSS) ────────────────────────────────
-BG        = "#0A0B0D"
-SURFACE_1 = "#0F1113"
-SURFACE_2 = "#141619"
-SURFACE_3 = "#1B1E22"
+BG        = "#F3F6FA"
+SURFACE_1 = "#FFFFFF"
+SURFACE_2 = "#F6F8FB"
+SURFACE_3 = "#EDF2F7"
 
-RULE_SUBTLE = "rgba(255,255,255,0.06)"
-RULE        = "rgba(255,255,255,0.10)"
-RULE_STRONG = "rgba(255,255,255,0.18)"
+RULE_SUBTLE = "#E9EEF4"
+RULE        = "#DCE4ED"
+RULE_STRONG = "#B9C7D5"
 
-INK_1 = "#E6E8EA"
-INK_2 = "#9BA1A9"
-INK_3 = "#676E77"
-INK_4 = "#414751"
+INK_1 = "#192D40"
+INK_2 = "#4E6378"
+INK_3 = "#576C80"
+INK_4 = "#5E7084"
 
 # ── Couleur signal, réservée à l'interaction et au haut de l'échelle ──────────
-SIGNAL = "#E5484D"
+SIGNAL = "#B24F38"
 
-# ── Familles de police (chargées par le CSS via Google Fonts) ────────────────
+# ── Familles de police (fichiers locaux chargés par le CSS) ─────────────────
 FONT_SANS = "IBM Plex Sans, system-ui, sans-serif"
 FONT_MONO = "IBM Plex Mono, ui-monospace, monospace"
 
@@ -41,18 +53,18 @@ FONT_MONO = "IBM Plex Mono, ui-monospace, monospace"
 # Versant chaud : violence létale. Versant froid : troubles civils.
 # Gris : catégorie résiduelle.
 EVENT_COLORS = {
-    "Violence against civilians": "#E5484D",
-    "Battles":                    "#F2814F",
-    "Explosions/Remote violence": "#EFC05B",
-    "Protests":                   "#5FA8B8",
-    "Riots":                      "#7C87D6",
-    "Strategic developments":     "#6B7280",
+    "Violence against civilians": "#CE5E60",
+    "Battles":                    "#CD8A4A",
+    "Explosions/Remote violence": "#AD923D",
+    "Protests":                   "#498D94",
+    "Riots":                      "#8179B6",
+    "Strategic developments":     "#8190A0",
 }
 
 COUNTRY_COLORS = {
-    "Burkina Faso": "#E5645A",
-    "Mali":         "#E9B84A",
-    "Niger":        "#63A0C9",
+    "Burkina Faso": "#C76A50",
+    "Mali":         "#B58A32",
+    "Niger":        "#4589A7",
 }
 
 # Ordre d'affichage stable, du plus létal au résiduel.
@@ -60,12 +72,12 @@ EVENT_ORDER = list(EVENT_COLORS.keys())
 
 # ── Échelle séquentielle, monochrome ancrée sur la couleur signal ────────────
 SEQUENTIAL = [
-    [0.00, "#14161A"],
-    [0.20, "#3A2226"],
-    [0.40, "#6E2B2C"],
-    [0.60, "#A83A34"],
-    [0.80, "#E5484D"],
-    [1.00, "#F5A87F"],
+    [0.00, "#F4E2D3"],
+    [0.20, "#E7BCA0"],
+    [0.40, "#D59575"],
+    [0.60, "#C26A55"],
+    [0.80, "#AE4E49"],
+    [1.00, "#8C393E"],
 ]
 
 # Version plate, pour le JS de la carte et les color_continuous_scale.
@@ -89,11 +101,11 @@ def _axis(mono: bool = False) -> dict:
         tickcolor=RULE,
         tickfont=dict(
             family=FONT_MONO if mono else FONT_SANS,
-            size=11,
+            size=12,
             color=INK_3,
         ),
         title=dict(
-            font=dict(family=FONT_MONO, size=10, color=INK_4),
+            font=dict(family=FONT_MONO, size=12, color=INK_4),
             standoff=12,
         ),
         automargin=True,
@@ -104,7 +116,7 @@ def register() -> None:
     """Enregistre le template Plotly global et en fait le défaut."""
     pio.templates[TEMPLATE_NAME] = go.layout.Template(
         layout=go.Layout(
-            font=dict(family=FONT_SANS, size=12, color=INK_2),
+            font=dict(family=FONT_SANS, size=13, color=INK_2),
             paper_bgcolor="rgba(0,0,0,0)",
             plot_bgcolor="rgba(0,0,0,0)",
             colorway=COLORWAY,
@@ -115,7 +127,7 @@ def register() -> None:
             hoverlabel=dict(
                 bgcolor=SURFACE_3,
                 bordercolor=RULE_STRONG,
-                font=dict(family=FONT_MONO, size=11, color=INK_1),
+                font=dict(family=FONT_MONO, size=12, color=INK_1),
                 align="left",
             ),
             hovermode="closest",
@@ -127,20 +139,21 @@ def register() -> None:
                 x=0,
                 bgcolor="rgba(0,0,0,0)",
                 borderwidth=0,
-                font=dict(family=FONT_SANS, size=11, color=INK_2),
+                font=dict(family=FONT_SANS, size=13, color=INK_2),
                 title=dict(text=""),
                 itemsizing="constant",
             ),
             title=dict(text=""),
             separators=".,",   # 10,086 comme dans les cartes de métriques
-            bargap=0.28,
+            bargap=0.32,
+            barcornerradius=5,
             coloraxis=dict(
                 colorbar=dict(
                     outlinewidth=0,
                     thickness=8,
                     len=0.7,
-                    tickfont=dict(family=FONT_MONO, size=10, color=INK_3),
-                    title=dict(font=dict(family=FONT_MONO, size=10, color=INK_4)),
+                    tickfont=dict(family=FONT_MONO, size=12, color=INK_3),
+                    title=dict(font=dict(family=FONT_MONO, size=12, color=INK_4)),
                 )
             ),
         )
@@ -202,7 +215,7 @@ def pad_axis(fig, axis: str = "y", pct: float = 0.15) -> None:
     fig.update_layout({f"{axis}axis": dict(range=[floor, top * (1 + pct)])})
 
 
-def bar_categories(fig, axis: str = "y", size: int = 10) -> None:
+def bar_categories(fig, axis: str = "y", size: int = 12) -> None:
     """
     Axe de catégories d'un graphique en barres : pas de grille, pas de ticks,
     police réduite. Sur un écran étroit, des libellés de catégorie trop larges
@@ -264,11 +277,11 @@ def finalize(
     fig.update_traces(
         selector=dict(type="bar"),
         cliponaxis=False,
-        textfont=dict(family=FONT_MONO, size=10, color=INK_2),
+        textfont=dict(family=FONT_MONO, size=13, color=INK_2),
     )
     fig.update_traces(
         selector=dict(type="scatter"),
-        textfont=dict(family=FONT_MONO, size=9, color=INK_3),
+        textfont=dict(family=FONT_MONO, size=12, color=INK_3),
     )
 
     if pad:

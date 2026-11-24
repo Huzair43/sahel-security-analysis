@@ -1,7 +1,9 @@
-import requests
+from datetime import datetime, timezone
+from pathlib import Path
+
 import pandas as pd
-import os
-from datetime import datetime
+import requests
+
 from config.settings import get_settings
 
 
@@ -28,14 +30,22 @@ class ACLEDPipeline:
         **kwargs,
     ) -> dict:
         response = self.session.request(method, url, **kwargs)
-        if response.status_code == 401 and retry_on_unauthorized and self.refresh_token:
-            self._refresh_access_token()
+        if response.status_code == 401 and retry_on_unauthorized:
+            if self.refresh_token:
+                self._refresh_access_token()
+            else:
+                self._authenticate()
+            # The first request used the expired token; rebuild its headers.
+            kwargs["headers"] = {**kwargs.get("headers", {}), **self._headers}
             response = self.session.request(method, url, **kwargs)
         response.raise_for_status()
         try:
-            return response.json()
+            data = response.json()
         except ValueError as e:
-            raise Exception(f"ACLED API returned a non-JSON response: {response.text[:200]}") from e
+            raise RuntimeError("ACLED API returned a non-JSON response.") from e
+        if not isinstance(data, dict):
+            raise RuntimeError("ACLED API returned an invalid response.")
+        return data
 
     # ------------------------------------------------------------------
     # 0. AUTHENTICATION
@@ -60,9 +70,7 @@ class ACLEDPipeline:
             self.refresh_token = data.get("refresh_token")
             print("Authentication successful. Token valid for 24 hours.")
         else:
-            raise Exception(
-                f"Authentication failed: {response.status_code} - {response.text}"
-            )
+            raise RuntimeError(f"Authentication failed: HTTP {response.status_code}.")
 
     def _refresh_access_token(self):
         """Renew the access token using the refresh token (valid 14 days)."""
@@ -80,10 +88,10 @@ class ACLEDPipeline:
         if response.status_code == 200:
             data               = response.json()
             self.token         = data["access_token"]
-            self.refresh_token = data.get("refresh_token")
+            self.refresh_token = data.get("refresh_token", self.refresh_token)
             print("Token successfully refreshed.")
         else:
-            raise Exception(f"Token refresh failed: {response.text}")
+            raise RuntimeError(f"Token refresh failed: HTTP {response.status_code}.")
 
     @property
     def _headers(self) -> dict:
@@ -98,6 +106,8 @@ class ACLEDPipeline:
     # ------------------------------------------------------------------
     def fetch_country(self, country: str, page_size: int = 5000) -> pd.DataFrame:
         """Fetch all data for a single country using pagination."""
+        if isinstance(page_size, bool) or not isinstance(page_size, int) or page_size <= 0:
+            raise ValueError("page_size must be a positive integer.")
         all_frames = []
         page       = 1
 
@@ -123,11 +133,12 @@ class ACLEDPipeline:
                 timeout=self.settings.request_timeout_s,
             )
 
-            if json_data.get("status") != 200:
-                print(f"  API error on page {page} for {country}: {json_data}")
-                break
+            if str(json_data.get("status")) != "200":
+                raise RuntimeError(f"ACLED API error on page {page} for {country}.")
 
-            data = json_data.get("data", [])
+            data = json_data.get("data")
+            if not isinstance(data, list) or any(not isinstance(row, dict) for row in data):
+                raise RuntimeError(f"Invalid ACLED data on page {page} for {country}.")
             if not data:
                 break
 
@@ -162,7 +173,7 @@ class ACLEDPipeline:
                 all_frames.append(df)
 
         if not all_frames:
-            raise Exception("No data retrieved for any country.")
+            raise RuntimeError("No data retrieved for any country.")
 
         combined = pd.concat(all_frames, ignore_index=True)
         print(f"\nTotal raw records: {len(combined):,}")
@@ -180,27 +191,44 @@ class ACLEDPipeline:
         - Remove duplicate records
         """
 
+        required = {"event_id_cnty", "event_date", "fatalities", "latitude", "longitude"}
+        missing = required.difference(df.columns)
+        if missing:
+            raise ValueError(f"Missing ACLED columns: {', '.join(sorted(missing))}")
+        df = df.copy()
+
         # --- Parse dates
-        df["event_date"] = pd.to_datetime(df["event_date"])
+        df["event_date"] = pd.to_datetime(df["event_date"], errors="coerce")
 
         # --- Numeric types
-        df["fatalities"] = pd.to_numeric(df["fatalities"], errors="coerce").fillna(0).astype(int)
+        df["fatalities"] = (
+            pd.to_numeric(df["fatalities"], errors="coerce")
+            .replace([float("inf"), float("-inf")], 0)
+            .fillna(0).clip(lower=0).astype(int)
+        )
         df["latitude"]   = pd.to_numeric(df["latitude"],   errors="coerce")
         df["longitude"]  = pd.to_numeric(df["longitude"],  errors="coerce")
+
+        # Invalid dates/IDs and out-of-range coordinates cannot be used reliably.
+        before = len(df)
+        df = df.dropna(subset=["event_date", "event_id_cnty", "latitude", "longitude"])
+        df = df[
+            df["latitude"].between(-90, 90)
+            & df["longitude"].between(-180, 180)
+            & df["event_id_cnty"].astype(str).str.strip().ne("")
+        ].copy()
+        if before != len(df):
+            print(f"  Removed {before - len(df)} rows with invalid dates, IDs or coordinates.")
 
         # --- Extract time features (used later for trend analysis and dashboard filters)
         df["year"]       = df["event_date"].dt.year
         df["month"]      = df["event_date"].dt.month
-        df["week"]       = df["event_date"].dt.isocalendar().week.astype(int)
+        iso_calendar = df["event_date"].dt.isocalendar()
+        df["week"]       = iso_calendar.week.astype(int)
         df["year_month"] = df["event_date"].dt.strftime("%Y-%m")
-        df["year_week"]  = df["event_date"].dt.strftime("%Y-W%V")
-
-        # --- Drop rows with missing coordinates (cannot be mapped)
-        before  = len(df)
-        df      = df.dropna(subset=["latitude", "longitude"]).reset_index(drop=True)
-        dropped = before - len(df)
-        if dropped:
-            print(f"  Removed {dropped} rows with missing coordinates.")
+        df["year_week"] = (
+            iso_calendar.year.astype(str) + "-W" + iso_calendar.week.astype(str).str.zfill(2)
+        )
 
         # --- Remove duplicates based on ACLED unique event ID
         before = len(df)
@@ -218,21 +246,36 @@ class ACLEDPipeline:
     # ------------------------------------------------------------------
     # 3. SAVING
     # ------------------------------------------------------------------
-    def save_data(self, df: pd.DataFrame):
+    def save_data(self, df: pd.DataFrame, raw_df: pd.DataFrame | None = None):
         """
         Save both a dated raw snapshot and the latest processed file.
         - Raw file: timestamped, kept for historical reference
         - Processed file: always overwritten with the latest clean data
         """
-        os.makedirs(self.settings.data_raw_path,       exist_ok=True)
-        os.makedirs(self.settings.data_processed_path, exist_ok=True)
+        if df.empty:
+            raise ValueError("Refusing to overwrite processed data with an empty dataset.")
+        raw_dir = Path(self.settings.data_raw_path)
+        processed_dir = Path(self.settings.data_processed_path)
+        raw_dir.mkdir(parents=True, exist_ok=True)
+        processed_dir.mkdir(parents=True, exist_ok=True)
 
-        today          = datetime.today().strftime("%Y-%m-%d")
-        raw_path       = f"{self.settings.data_raw_path}acled_raw_{today}.csv"
-        processed_path = f"{self.settings.data_processed_path}acled_processed.csv"
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d_%H%M%S_%f")
+        raw_path = raw_dir / f"acled_raw_{today}.csv"
+        processed_path = processed_dir / "acled_processed.csv"
 
-        df.to_csv(raw_path,       index=False)
+        (raw_df if raw_df is not None else df).to_csv(raw_path, index=False)
         df.to_csv(processed_path, index=False)
+
+        # Keep dashboard aggregates in sync with the newly collected incidents.
+        for filename, keys in [
+            ("monthly_by_country.csv", ["year_month", "country"]),
+            ("monthly_by_type.csv", ["year_month", "event_type"]),
+            ("monthly_total.csv", ["year_month"]),
+        ]:
+            monthly = df.groupby(keys).agg(
+                incidents=("event_id_cnty", "count"), fatalities=("fatalities", "sum")
+            ).reset_index()
+            monthly.to_csv(processed_dir / filename, index=False)
 
         print(f"\nSaved raw snapshot  -> {raw_path}")
         print(f"Saved processed file -> {processed_path}")

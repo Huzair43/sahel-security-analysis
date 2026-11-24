@@ -15,19 +15,19 @@ from flask_app.theme import (
 from flask_app.utils.data_loader import (
     COUNTRY_COLORS,
     EVENT_COLORS,
-    load_monthly_by_country,
-    load_monthly_by_type,
-    load_monthly_total,
 )
+from flask_app.utils.views import filtered_data, monthly_views
+from src.analysis import fit_linear_trend
 
 trends_bp = Blueprint("trends", __name__)
 
 
 @trends_bp.route("/trends")
 def trends():
-    monthly       = load_monthly_by_country()
-    monthly_type  = load_monthly_by_type()
-    monthly_total = load_monthly_total()
+    df = filtered_data()
+    if df.empty:
+        return render_template("empty.html")
+    monthly, monthly_type, monthly_total = monthly_views(df)
 
     period = (
         f"{monthly['year_month_dt'].min():%b %Y} : "
@@ -74,10 +74,8 @@ def trends():
     df_t["t"] = np.arange(len(df_t))
 
     x, y             = df_t["t"].values, df_t["incidents"].values
-    slope, intercept = np.polyfit(x, y, 1)
+    slope, intercept, r_squared = fit_linear_trend(y)
     y_pred           = intercept + slope * x
-    ss_res           = np.sum((y - y_pred) ** 2)
-    r_squared        = 1 - ss_res / np.sum((y - np.mean(y)) ** 2)
 
     df_t["linear_trend"] = y_pred
     df_t["roll_3"]  = df_t["incidents"].rolling(3,  min_periods=1).mean()
@@ -98,7 +96,7 @@ def trends():
     fig4.add_trace(go.Bar(
         x=df_t["year_month_dt"], y=df_t["incidents"],
         name="Monthly incidents",
-        marker_color="rgba(255,255,255,0.10)",
+        marker_color="rgba(90,119,148,0.22)",
         hovertemplate="%{y:,}<extra>Observed</extra>",
     ))
     for col, color, width, name in [
@@ -143,7 +141,7 @@ def trends():
     trend_metrics = {
         "slope":     f"{slope:+.2f}",
         "r_squared": f"{r_squared:.3f}",
-        "trend":     "Increasing" if slope > 0 else "Decreasing",
+        "trend":     "Stable" if slope == 0 else "Increasing" if slope > 0 else "Decreasing",
         "rising":    bool(slope > 0),
     }
 

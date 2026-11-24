@@ -4,8 +4,8 @@ Data loader for the Flask app.
 Equivalent to app/utils/data_loader.py (Streamlit) but sans @st.cache_data.
 Les DataFrames sont chargés une seule fois au démarrage via lru_cache.
 """
-import os
 import functools
+import os
 
 import pandas as pd
 
