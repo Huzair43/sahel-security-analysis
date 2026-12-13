@@ -1,3 +1,4 @@
+import gzip
 import json
 from unittest.mock import Mock
 
@@ -34,6 +35,26 @@ def test_data_apis_return_strict_json(client, endpoint):
         raise ValueError(f"Invalid JSON constant: {value}")
 
     assert json.loads(response.text, parse_constant=reject_constant)
+
+
+@pytest.mark.parametrize("encoding", ["identity", "gzip"])
+def test_map_response_can_be_revalidated_without_retransmitting_points(client, encoding):
+    url = "/api/data/map-points"
+    headers = {"Accept-Encoding": encoding}
+    response = client.get(url, headers=headers)
+    assert response.status_code == 200
+    assert "Accept-Encoding" in response.vary
+    assert response.headers.get("Content-Encoding", "identity") == encoding
+    body = gzip.decompress(response.data) if encoding == "gzip" else response.data
+    assert len(json.loads(body)) == len(load_main_data())
+    etag = response.headers["ETag"]
+    cached = client.get(url, headers={**headers, "If-None-Match": etag})
+    assert cached.status_code == 304
+    assert cached.data == b""
+    assert cached.headers["ETag"] == etag
+    stale = client.get(url, headers={"If-None-Match": '"older-snapshot"'})
+    assert stale.status_code == 200
+    assert stale.data == body
 
 
 @pytest.mark.parametrize("query", [

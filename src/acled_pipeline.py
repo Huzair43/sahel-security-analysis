@@ -1,10 +1,35 @@
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
+from shutil import copy2
+from tempfile import TemporaryDirectory
 
 import pandas as pd
 import requests
 
 from config.settings import get_settings
+
+
+def _publish_csvs(directory: Path, frames: dict[str, pd.DataFrame]) -> None:
+    """Stage complete CSVs on the destination filesystem and undo failed replacements."""
+    directory.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=directory, prefix=".acled-") as temp:
+        staging = Path(temp)
+        for name, frame in frames.items():
+            frame.to_csv(staging / name, index=False)
+            if (directory / name).exists():
+                copy2(directory / name, staging / f"{name}.bak")
+
+        with ExitStack() as rollback:
+            for name in frames:
+                target = directory / name
+                backup = staging / f"{name}.bak"
+                (staging / name).replace(target)
+                if backup.exists():
+                    rollback.callback(backup.replace, target)
+                else:
+                    rollback.callback(target.unlink)
+            rollback.pop_all()
 
 
 class ACLEDPipeline:
@@ -109,6 +134,7 @@ class ACLEDPipeline:
         if isinstance(page_size, bool) or not isinstance(page_size, int) or page_size <= 0:
             raise ValueError("page_size must be a positive integer.")
         all_frames = []
+        seen_ids = set()
         page       = 1
 
         while True:
@@ -141,6 +167,14 @@ class ACLEDPipeline:
                 raise RuntimeError(f"Invalid ACLED data on page {page} for {country}.")
             if not data:
                 break
+
+            # A server ignoring the page parameter would otherwise loop forever.
+            if len(data) >= page_size:
+                page_ids = {str(row.get("event_id_cnty") or "").strip() for row in data}
+                page_ids.discard("")
+                if page_ids.issubset(seen_ids):
+                    raise RuntimeError(f"No new ACLED event IDs on page {page} for {country}.")
+                seen_ids.update(page_ids)
 
             df = pd.DataFrame(data)
             all_frames.append(df)
@@ -254,28 +288,37 @@ class ACLEDPipeline:
         """
         if df.empty:
             raise ValueError("Refusing to overwrite processed data with an empty dataset.")
+        required = {
+            "event_id_cnty", "event_date", "year", "year_month", "country", "event_type",
+            "latitude", "longitude", "fatalities", "admin1", "location", "actor1", "notes",
+        }
+        missing = required.difference(df.columns)
+        if missing:
+            raise ValueError(f"Missing dashboard columns: {', '.join(sorted(missing))}")
+        for column in ("country", "event_type", "year_month", "event_id_cnty"):
+            if df[column].astype("string").str.strip().fillna("").eq("").any():
+                raise ValueError(f"Missing {column} would exclude incidents from monthly counts.")
+
         raw_dir = Path(self.settings.data_raw_path)
         processed_dir = Path(self.settings.data_processed_path)
-        raw_dir.mkdir(parents=True, exist_ok=True)
-        processed_dir.mkdir(parents=True, exist_ok=True)
 
         today = datetime.now(timezone.utc).strftime("%Y-%m-%d_%H%M%S_%f")
         raw_path = raw_dir / f"acled_raw_{today}.csv"
         processed_path = processed_dir / "acled_processed.csv"
 
-        (raw_df if raw_df is not None else df).to_csv(raw_path, index=False)
-        df.to_csv(processed_path, index=False)
-
         # Keep dashboard aggregates in sync with the newly collected incidents.
+        processed = {processed_path.name: df}
         for filename, keys in [
             ("monthly_by_country.csv", ["year_month", "country"]),
             ("monthly_by_type.csv", ["year_month", "event_type"]),
             ("monthly_total.csv", ["year_month"]),
         ]:
-            monthly = df.groupby(keys).agg(
+            processed[filename] = df.groupby(keys).agg(
                 incidents=("event_id_cnty", "count"), fatalities=("fatalities", "sum")
             ).reset_index()
-            monthly.to_csv(processed_dir / filename, index=False)
+
+        _publish_csvs(raw_dir, {raw_path.name: raw_df if raw_df is not None else df})
+        _publish_csvs(processed_dir, processed)
 
         print(f"\nSaved raw snapshot  -> {raw_path}")
         print(f"Saved processed file -> {processed_path}")

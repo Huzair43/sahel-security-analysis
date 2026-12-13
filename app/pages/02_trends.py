@@ -1,12 +1,10 @@
-import numpy as np
-import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 from utils.data_loader import COUNTRY_COLORS, EVENT_COLORS, load_main_data
 from utils.style import apply_global_style, page_header
 
-from src.analysis import fit_linear_trend
+from src.analysis import monthly_counts, monthly_trend
 
 st.set_page_config(
     page_title="Trends",
@@ -17,7 +15,7 @@ apply_global_style()
 
 page_header(
     title="Temporal Trends",
-    subtitle="Monthly evolution of conflict intensity, anomaly detection, and forecast."
+    subtitle="Monthly incident counts, reported fatalities and a linear baseline projection."
 )
 
 # --- Load data
@@ -34,30 +32,25 @@ if df_f.empty:
     st.warning("No data for the selected filters.")
     st.stop()
 
-monthly_f = df_f.groupby(["year_month", "country"]).agg(
-    incidents=("event_id_cnty", "count"), fatalities=("fatalities", "sum")
-).reset_index()
-monthly_type_f = df_f.groupby(["year_month", "event_type"]).size().reset_index(name="incidents")
-months = pd.period_range(df_f["event_date"].min(), df_f["event_date"].max(), freq="M").astype(str)
-monthly_total_f = (
-    df_f.groupby("year_month").size().reindex(months, fill_value=0)
-    .rename_axis("year_month").reset_index(name="incidents")
-)
-for frame in (monthly_f, monthly_type_f, monthly_total_f):
-    frame["year_month_dt"] = pd.to_datetime(frame["year_month"])
+monthly_f = monthly_counts(df_f, "country")
+monthly_type_f = monthly_counts(df_f, "event_type")
+trend = monthly_trend(monthly_counts(df_f))
+monthly_total_f = trend.observations
+single_month = len(monthly_total_f) == 1
 
 # --- Tabs
 tab1, tab2, tab3, tab4 = st.tabs([
     " Monthly incidents",
     " Fatalities",
     " Event types",
-    " Trend & Forecast"
+    " Trend & Projection"
 ])
 
 # --- Tab 1: Incidents
 with tab1:
     fig1 = px.line(
         monthly_f,
+        markers=single_month,
         x="year_month_dt",
         y="incidents",
         color="country",
@@ -73,6 +66,7 @@ with tab1:
 with tab2:
     fig2 = px.line(
         monthly_f,
+        markers=single_month,
         x="year_month_dt",
         y="fatalities",
         color="country",
@@ -100,44 +94,17 @@ with tab3:
     fig3.update_layout(hovermode="x unified", height=450)
     st.plotly_chart(fig3, width="stretch")
 
-# --- Tab 4: Trend & Forecast
+# --- Tab 4: Trend & Projection
 with tab4:
-    monthly_total_f = monthly_total_f.sort_values("year_month_dt").reset_index(drop=True)
-    monthly_total_f["t"] = np.arange(len(monthly_total_f))
-
-    # --- Linear regression (NO SCIPY)
-    x = monthly_total_f["t"].values
-    y = monthly_total_f["incidents"].values
-
-    slope, intercept, r_squared = fit_linear_trend(y)
-
-    y_pred = intercept + slope * x
-
-    monthly_total_f["linear_trend"] = y_pred
-
-    # Moving averages
-    monthly_total_f["roll_3"]  = monthly_total_f["incidents"].rolling(3,  min_periods=1).mean()
-    monthly_total_f["roll_6"]  = monthly_total_f["incidents"].rolling(6,  min_periods=1).mean()
-    monthly_total_f["roll_12"] = monthly_total_f["incidents"].rolling(12, min_periods=1).mean()
-
-    # --- Forecast (simple linear projection)
-    last_t       = monthly_total_f["t"].max()
-    last_date    = monthly_total_f["year_month_dt"].max()
-
-    future_t     = np.arange(last_t + 1, last_t + 7)
-    future_dates = pd.date_range(
-        start=last_date + pd.DateOffset(months=1),
-        periods=6,
-        freq="MS"
-    )
-
-    future_trend = intercept + slope * future_t
-
-    # --- Metrics
-    col1, col2, col3 = st.columns(3)
-    col1.metric("Trend slope", f"{slope:+.2f} inc/month")
-    col2.metric("R²", f"{r_squared:.3f}")
-    col3.metric("Trend", "Stable" if slope == 0 else "Increasing 📈" if slope > 0 else "Decreasing 📉")
+    if trend.projection.empty:
+        st.info("A projection requires at least two months of observations.")
+    else:
+        slope = trend.slope
+        col1, col2, col3 = st.columns(3)
+        col1.metric("Trend slope", f"{slope:+.2f} inc/month")
+        col2.metric("R²", f"{trend.r_squared:.3f}" if trend.r_squared is not None else "N/A")
+        col3.metric("Trend", "Stable" if slope == 0 else "Increasing 📈" if slope > 0 else "Decreasing 📉")
+        st.caption("The six-month baseline extends the fitted line. Negative projections are shown as zero.")
 
     # --- Plot
     fig4 = go.Figure()
@@ -149,47 +116,49 @@ with tab4:
         marker_color="rgba(52,152,219,0.4)",
     ))
 
-    for roll, color, name in [
-        ("roll_3", "#f1c40f", "3-month MA"),
-        ("roll_6", "#e67e22", "6-month MA"),
-        ("roll_12", "#e74c3c", "12-month MA"),
-    ]:
+    if not trend.projection.empty:
+        for roll, color, name in [
+            ("roll_3", "#f1c40f", "3-month MA"),
+            ("roll_6", "#e67e22", "6-month MA"),
+            ("roll_12", "#e74c3c", "12-month MA"),
+        ]:
+            fig4.add_trace(go.Scatter(
+                x=monthly_total_f["year_month_dt"],
+                y=monthly_total_f[roll],
+                mode="lines",
+                name=name,
+                line=dict(color=color, width=2),
+            ))
+
+        future_dates = trend.projection.index
         fig4.add_trace(go.Scatter(
             x=monthly_total_f["year_month_dt"],
-            y=monthly_total_f[roll],
+            y=monthly_total_f["linear_trend"],
             mode="lines",
-            name=name,
-            line=dict(color=color, width=2),
+            name="Linear trend",
+            line=dict(color="#2ecc71", width=2, dash="dot"),
         ))
 
-    fig4.add_trace(go.Scatter(
-        x=monthly_total_f["year_month_dt"],
-        y=monthly_total_f["linear_trend"],
-        mode="lines",
-        name="Linear trend",
-        line=dict(color="#2ecc71", width=2, dash="dot"),
-    ))
+        fig4.add_trace(go.Scatter(
+            x=future_dates,
+            y=trend.projection,
+            mode="lines+markers",
+            name="6-month projection",
+            line=dict(color="#2ecc71", width=2, dash="dash"),
+            marker=dict(size=8, symbol="diamond"),
+        ))
 
-    fig4.add_trace(go.Scatter(
-        x=future_dates,
-        y=future_trend,
-        mode="lines+markers",
-        name="6-month forecast",
-        line=dict(color="#2ecc71", width=2, dash="dash"),
-        marker=dict(size=8, symbol="diamond"),
-    ))
-
-    fig4.add_vrect(
-        x0=future_dates[0],
-        x1=future_dates[-1],
-        fillcolor="rgba(46,204,113,0.05)",
-        line_width=0,
-        annotation_text="Forecast",
-        annotation_position="top left",
-    )
+        fig4.add_vrect(
+            x0=future_dates[0],
+            x1=future_dates[-1],
+            fillcolor="rgba(46,204,113,0.05)",
+            line_width=0,
+            annotation_text="Projection",
+            annotation_position="top left",
+        )
 
     fig4.update_layout(
-        title="Trend Analysis & 6-Month Forecast",
+        title="Monthly Incidents" if trend.projection.empty else "Trend Analysis & 6-Month Projection",
         xaxis_title="Date",
         yaxis_title="Incidents",
         template="plotly_dark",

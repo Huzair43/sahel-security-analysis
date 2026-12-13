@@ -14,9 +14,28 @@ def test_analytical_pages_accept_the_same_filters(client, path):
     assert 'year=2023' in response.text
 
 
-@pytest.mark.parametrize("query", ["country=Atlantis", "year=invalid", "year=2030"])
-def test_invalid_view_filters_are_rejected(client, query):
-    assert client.get(f"/trends?{query}").status_code == 400
+@pytest.mark.parametrize("path", ["/trends", "/map"])
+@pytest.mark.parametrize("query", ["country=Atlantis", "year=invalid", "year=2030", "year=2_023"])
+def test_invalid_view_filters_are_rejected(client, path, query):
+    assert client.get(f"{path}?{query}").status_code == 400
+
+
+def test_map_preserves_year_even_if_country_has_no_matches(client, incidents, monkeypatch):
+    monkeypatch.setattr("flask_app.utils.views.load_main_data", lambda: incidents)
+    monkeypatch.setattr("flask_app.routes.map.load_main_data", lambda: incidents)
+    response = client.get("/map?country=Mali&year=2023")
+    assert response.status_code == 200
+    assert response.text.count('<option value="2023" selected>') == 2
+    assert 'value="Mali" checked' in response.text
+
+
+def test_single_month_is_visible_without_an_extrapolation(client, incidents, monkeypatch):
+    monkeypatch.setattr("flask_app.utils.views.load_main_data", lambda: incidents)
+    response = client.get("/trends?country=Mali&year=2021")
+    assert response.status_code == 200
+    assert "A projection requires at least two months" in response.text
+    assert "6 month projection" not in response.text
+    assert '"mode":"lines+markers"' in response.text
 
 
 def test_filtered_statistics_and_monthly_totals_agree(app):
@@ -29,6 +48,24 @@ def test_filtered_statistics_and_monthly_totals_agree(app):
         assert frame["incidents"].sum() == len(expected)
         assert frame["fatalities"].sum() == expected["fatalities"].sum()
     assert monthly["country"].unique().tolist() == ["Mali"]
+
+
+def test_monthly_views_include_zero_counts_between_observations(incidents):
+    by_country, by_type, total = monthly_views(incidents)
+    months = pd.date_range("2020-01-01", "2023-02-01", freq="MS")
+    assert total["year_month_dt"].tolist() == list(months)
+    assert total.iloc[1][["incidents", "fatalities"]].tolist() == [0, 0]
+    for frame, key in [(by_country, "country"), (by_type, "event_type")]:
+        for _, series in frame.groupby(key):
+            assert series["year_month_dt"].tolist() == list(months)
+        sums = frame.groupby("year_month")[["incidents", "fatalities"]].sum()
+        pd.testing.assert_frame_equal(sums, total.set_index("year_month")[["incidents", "fatalities"]])
+
+
+def test_monthly_views_handle_empty_data(incidents):
+    for frame in monthly_views(incidents.iloc[:0]):
+        assert frame.empty
+        assert "year_month_dt" in frame
 
 
 def test_an_empty_selection_has_a_useful_recovery_page(app, client, monkeypatch):

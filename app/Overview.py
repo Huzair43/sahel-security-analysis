@@ -2,7 +2,6 @@
 import os
 import sys
 
-import pandas as pd
 import plotly.express as px
 import streamlit as st
 
@@ -12,6 +11,8 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from utils.data_loader import COUNTRY_COLORS, EVENT_COLORS, load_main_data
 from utils.icons import icon
 from utils.style import apply_global_style, page_header, stat_card
+
+from src.analysis import monthly_counts
 
 st.set_page_config(page_title="Overview", page_icon="https://img.icons8.com/ios/50/ffffff/shield.png", layout="wide")
 
@@ -79,10 +80,7 @@ df_f = df[
     (df["event_type"].isin(selected_event_types))
 ]
 
-monthly_f = df_f.groupby(["year_month", "country"]).agg(
-    incidents=("event_id_cnty", "count"), fatalities=("fatalities", "sum")
-).reset_index()
-monthly_f["year_month_dt"] = pd.to_datetime(monthly_f["year_month"])
+monthly_f = monthly_counts(df_f, "country")
 
 # ── Page header ───────────────────────────────────────────
 page_header(
@@ -161,6 +159,7 @@ with right:
 st.markdown("### Monthly Trend")
 fig3 = px.line(
     monthly_f,
+    markers=monthly_f["year_month"].nunique() == 1,
     x="year_month_dt", y="incidents",
     color="country",
     color_discrete_map=COUNTRY_COLORS,

@@ -1,10 +1,10 @@
 """Shared view filters and presentation metadata for the dashboard."""
 
-import pandas as pd
 from flask import request, url_for
 from werkzeug.exceptions import BadRequest
 
 from flask_app.utils.data_loader import load_main_data
+from src.analysis import monthly_counts
 
 PAGES = {
     "main.index": ("Overview", "Dashboard", "The region at a glance"),
@@ -17,35 +17,30 @@ PAGES = {
 FILTERED_PAGES = {"main.index", "trends.trends", "hotspots.hotspots", "map.map_view"}
 
 
+def view_filters(df):
+    """Validate filters against the entire dataset, even when their intersection is empty."""
+    country = request.args.get("country", "")
+    year = request.args.get("year", "")
+    if country and country not in df["country"].unique():
+        raise BadRequest("Choose a country from the study region.")
+    if year and year not in {str(value) for value in df["year"].unique()}:
+        raise BadRequest("Choose a year within the dataset's coverage.")
+    return country, int(year) if year else None
+
+
 def filtered_data():
     """Apply the same country/year selection to all descriptive analyses."""
     df = load_main_data()
-    country = request.args.get("country", "")
-    year = request.args.get("year", "")
+    country, year = view_filters(df)
     if country:
-        if country not in set(df["country"]):
-            raise BadRequest("Choose a country from the study region.")
         df = df[df["country"] == country]
-    if year:
-        try:
-            selected_year = int(year)
-        except ValueError as exc:
-            raise BadRequest("Choose a valid year.") from exc
-        if selected_year not in set(load_main_data()["year"]):
-            raise BadRequest("Choose a year within the dataset's coverage.")
-        df = df[df["year"] == selected_year]
+    if year is not None:
+        df = df[df["year"] == year]
     return df
 
 
 def monthly_views(df):
-    frames = []
-    for keys in (["year_month", "country"], ["year_month", "event_type"], ["year_month"]):
-        frame = df.groupby(keys).agg(
-            incidents=("event_id_cnty", "count"), fatalities=("fatalities", "sum")
-        ).reset_index()
-        frame["year_month_dt"] = pd.to_datetime(frame["year_month"])
-        frames.append(frame)
-    return tuple(frames)
+    return monthly_counts(df, "country"), monthly_counts(df, "event_type"), monthly_counts(df)
 
 
 def presentation_context():

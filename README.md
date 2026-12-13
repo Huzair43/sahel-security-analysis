@@ -61,6 +61,13 @@ Also available: [mobile layout](docs/screenshots/overview-mobile.png) and
 
 *Rolling averages, fitted linear trend and a 6-month baseline projection.*
 
+Both dashboards count every calendar month between the first and last
+matching records. A zero means the dataset contains no matching record for
+that month. It does not establish that no incident occurred. The six-month
+baseline extends the fitted line and floors negative projections at zero.
+With only one month, the dashboards show the observation and omit the trend
+and projection. R² is unavailable for constant counts.
+
 ![AI analyst](docs/screenshots/ai-chat.png)
 
 *The persistent analyst panel offers suggested questions and conversation
@@ -197,9 +204,16 @@ streamlit run app/Overview.py
 
 Set `ACLED_USERNAME` and `ACLED_PASSWORD` in `.env`, adjust the collection
 dates if needed, then run `python main.py`. The pipeline saves the original
-API response, the cleaned incidents and all three monthly aggregates. An API
-error aborts collection rather than publishing a partial download. Restart
-the dashboards after refreshing data to clear their in-memory caches.
+API response, the cleaned incidents and all three monthly aggregates. Collection
+stops on an API error or a full page that contributes no new event IDs.
+The pipeline writes the four dashboard CSVs to a temporary directory before
+replacing the existing files. If a replacement fails, it restores the files
+already replaced. A completed raw snapshot remains available for diagnosis.
+
+Run one refresh at a time. Each replacement is atomic, but the four files
+change in sequence. Restart the dashboards after a successful refresh to
+clear their in-memory caches. Flask caches the map JSON per worker and sends
+an ETag so browsers can revalidate unchanged data without downloading it again.
 
 ### Development checks
 

@@ -1,6 +1,9 @@
 """
 Data API blueprint: JSON endpoints consumed by Plotly.js on the client side.
 """
+from functools import lru_cache
+from hashlib import sha256
+
 import pandas as pd
 import plotly.express as px
 from flask import Blueprint, current_app, jsonify, request
@@ -71,13 +74,9 @@ def monthly_total():
 
 # ── Données carte (JSON compact, chargé une seule fois) ──────────────────────
 
-@data_bp.route("/data/map-points")
-def map_points():
-    """
-    Retourne tous les incidents en JSON compact.
-    Chargé une seule fois, filtré et rendu entièrement côté client.
-    Noms de colonnes courts + coordonnées arrondies pour réduire la taille.
-    """
+@lru_cache(maxsize=1)
+def _map_payload() -> tuple[bytes, str]:
+    """Serialize the process's dataset once. Keep mutable response headers per request."""
     df = load_main_data()
     out = pd.DataFrame({
         "la": df["latitude"].round(4),
@@ -91,7 +90,18 @@ def map_points():
         "lc": df["location"],
         "ac": df["actor1"],
     })
-    return _records(out)
+    payload = out.to_json(orient="records", date_format="iso").encode("utf-8")
+    return payload, sha256(payload).hexdigest()
+
+
+@data_bp.route("/data/map-points")
+def map_points():
+    payload, etag = _map_payload()
+    response = current_app.response_class(payload, mimetype="application/json")
+    # The same data may be served with different content encodings by Flask-Compress.
+    response.set_etag(etag, weak=True)
+    response.cache_control.no_cache = True
+    return response.make_conditional(request)
 
 
 # ── Carte Plotly (WebGL, supporte 23 000+ points sans lag) ───────────────────

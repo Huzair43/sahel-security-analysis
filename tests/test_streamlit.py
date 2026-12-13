@@ -52,8 +52,11 @@ def test_trends_respect_all_filters_and_handle_a_single_month(streamlit_data):
     assert not at.exception
     assert [trace["name"] for trace in figure(at, 0)["data"]] == ["Mali"]
     assert [trace["name"] for trace in figure(at, 2)["data"]] == ["Protests"]
-    assert len(values(figure(at, 3)["data"][0]["y"])) == 1
-    assert at.metric[0].value == "+0.00 inc/month"
+    assert "markers" in figure(at, 0)["data"][0]["mode"]
+    assert [trace["name"] for trace in figure(at, 3)["data"]] == ["Monthly incidents"]
+    assert values(figure(at, 3)["data"][0]["y"]).tolist() == [1]
+    assert not at.metric
+    assert "at least two months" in at.info[0].value
 
 
 def test_empty_trends_filter_is_handled(streamlit_data):

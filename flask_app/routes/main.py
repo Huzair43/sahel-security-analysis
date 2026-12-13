@@ -10,7 +10,8 @@ from flask_app.utils.data_loader import (
     COUNTRY_COLORS,
     EVENT_COLORS,
 )
-from flask_app.utils.views import filtered_data, monthly_views
+from flask_app.utils.views import filtered_data
+from src.analysis import monthly_counts
 
 main_bp = Blueprint("main", __name__)
 
@@ -42,7 +43,7 @@ def index():
     df = filtered_data()
     if df.empty:
         return render_template("empty.html")
-    monthly, _, _ = monthly_views(df)
+    monthly = monthly_counts(df, "country")
 
     # ── KPIs ─────────────────────────────────────────────────────────────────
     most_affected  = df.groupby("country")["event_id_cnty"].count().idxmax()
@@ -137,6 +138,7 @@ def index():
     # ── Chart 3 : évolution mensuelle par pays ───────────────────────────────
     fig3 = px.line(
         monthly, x="year_month_dt", y="incidents",
+        markers=monthly["year_month"].nunique() == 1,
         color="country", color_discrete_map=COUNTRY_COLORS,
         labels={"year_month_dt": "", "incidents": "Incidents", "country": ""},
     )

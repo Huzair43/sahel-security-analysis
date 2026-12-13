@@ -1,3 +1,4 @@
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -78,6 +79,18 @@ def test_pagination_accepts_numeric_string_status(pipeline):
     assert [call.kwargs["params"]["page"] for call in pipeline._request_json.call_args_list] == [1, 2, 3]
 
 
+def test_pagination_stops_when_a_full_page_has_no_new_ids(pipeline):
+    rows = [{"event_id_cnty": "A"}, {"event_id_cnty": "B"}]
+    pipeline._request_json = Mock(side_effect=[
+        {"status": 200, "data": rows},
+        {"status": 200, "data": rows[::-1]},
+        {"status": 200, "data": []},
+    ])
+    with pytest.raises(RuntimeError, match="page 2 for Mali"):
+        pipeline.fetch_country("Mali", page_size=2)
+    assert pipeline._request_json.call_count == 2
+
+
 @pytest.mark.parametrize("size", [0, -1, True, "5000"])
 def test_invalid_page_size_is_rejected(pipeline, size):
     with pytest.raises(ValueError, match="page_size"):
@@ -126,3 +139,60 @@ def test_empty_collection_cannot_overwrite_dataset(pipeline, incidents, tmp_path
     with pytest.raises(ValueError, match="empty dataset"):
         pipeline.save_data(incidents.iloc[:0])
     assert not (tmp_path / "processed" / "acled_processed.csv").exists()
+
+
+@pytest.mark.parametrize("column", ["actor1", "country", "event_type", "year_month"])
+def test_invalid_dashboard_data_cannot_replace_existing_files(pipeline, incidents, tmp_path, column):
+    pipeline.save_data(incidents)
+    path = tmp_path / "processed" / "acled_processed.csv"
+    original = path.read_bytes()
+    with pytest.raises(ValueError, match=column):
+        pipeline.save_data(incidents.drop(columns=column))
+    assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize("stage", ["write", "replace"])
+@pytest.mark.parametrize("first_run", [True, False])
+def test_failed_refresh_leaves_no_partial_processed_files(
+    pipeline, incidents, tmp_path, monkeypatch, stage, first_run
+):
+    processed = tmp_path / "processed"
+
+    def contents():
+        return {path.name: path.read_bytes() for path in processed.glob("*.csv")}
+
+    if not first_run:
+        pipeline.save_data(incidents)
+    original = contents()
+    to_csv = pd.DataFrame.to_csv
+    replace = Path.replace
+
+    def fail_write(frame, path, **kwargs):
+        if Path(path).name == "monthly_by_type.csv":
+            Path(path).write_text("truncated")
+            raise OSError("write failed")
+        return to_csv(frame, path, **kwargs)
+
+    def fail_replace(path, target):
+        if target == processed / "monthly_by_type.csv":
+            raise OSError("replace failed")
+        return replace(path, target)
+
+    if stage == "write":
+        monkeypatch.setattr(pd.DataFrame, "to_csv", fail_write)
+    else:
+        monkeypatch.setattr(Path, "replace", fail_replace)
+    with pytest.raises(OSError, match=f"{stage} failed"):
+        pipeline.save_data(incidents.iloc[:2])
+    assert contents() == original
+    assert not [path for path in processed.iterdir() if path.is_dir()]
+
+
+@pytest.mark.parametrize(("column", "value"), [
+    ("country", None), ("event_type", "  "), ("year_month", None), ("event_id_cnty", ""),
+])
+def test_missing_group_keys_cannot_silently_exclude_incidents(pipeline, incidents, tmp_path, column, value):
+    incidents.loc[0, column] = value
+    with pytest.raises(ValueError, match=column):
+        pipeline.save_data(incidents)
+    assert not (tmp_path / "processed").exists()
